@@ -1,0 +1,20 @@
+{
+ "Churn": {
+  "capacity_growth": 0,
+  "cycles_per_frame": 11.567,
+  "frames": 1000,
+  "switch_every_frames": 5
+ },
+ "Evaluate": {
+  "capacity_growth": 0,
+  "cycles_per_frame": 6.6419,
+  "frames": 10000,
+  "median_cycles_per_frame": 7,
+  "mode_arena_bytes": 0
+ },
+ "Fleet": {
+  "capacity_growth": 0,
+  "fleet_64_cycles_per_runtime_frame": 2.556125,
+  "fleet_8_cycles_per_runtime_frame": 2.886
+ }
+}

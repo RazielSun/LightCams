@@ -1,0 +1,188 @@
+// Copyright (c) 2026 Aleksandr Kardakov. Licensed under the MIT License. See LICENSE.
+
+#include "Misc/AutomationTest.h"
+#if WITH_AUTOMATION_TESTS
+
+#include "CQTest.h"
+#include "Dom/JsonObject.h"
+#include "HAL/FileManager.h"
+#include "HAL/PlatformProcess.h"
+#include "HAL/PlatformTime.h"
+#include "Misc/App.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
+#include "Support/LightCamsTestHelpers.h"
+
+namespace FLightCamsPerfPrivate
+{
+	constexpr float DeltaTime = 1.0f / 60.0f;
+
+	struct FFakeSweeper final : ILightCamsSweeper
+	{
+		virtual bool Sweep(const FLightCamsSweepRequest&, FLightCamsSweepHit&) override { ++Calls; return false; }
+		uint64 Calls = 0;
+	};
+
+	FLightCamsContext Context(FFakeSweeper& Sweeper)
+	{
+		FLightCamsContext Value = LightCamsTest::Context(DeltaTime);
+		Value.Sweeper = &Sweeper;
+		return Value;
+	}
+
+	ULightCamsModeAsset* Mode(float Blend = 100000.0f)
+	{
+		return LightCamsTest::MakeMode(0.0f, Blend);
+	}
+
+	void Warm(FLightCamsRuntime& Runtime, ULightCamsRigAsset* Rig, const TArray<ULightCamsModeAsset*>& Modes,
+		FFakeSweeper& Sweeper, FLightCamsPose& Pose)
+	{
+		Runtime.SetRig(Rig);
+		Runtime.Evaluate(Context(Sweeper), nullptr, Pose);
+		for (int32 Index = 1; Index < Modes.Num(); ++Index)
+		{
+			UObject* Requester = NewObject<ULightCamsTestObject>();
+			Runtime.GetResolver().Request(Requester, Modes[Index], Index);
+			Runtime.Evaluate(Context(Sweeper), nullptr, Pose);
+		}
+	}
+
+	bool SameProbe(const FLightCamsMemoryProbe& A, const FLightCamsMemoryProbe& B)
+	{
+		return A.ModeArenaBytes == B.ModeArenaBytes && A.RigArenaBytes == B.RigArenaBytes
+			&& A.CachedModeCapacity == B.CachedModeCapacity && A.LiveCapacity == B.LiveCapacity
+			&& A.RequestCapacity == B.RequestCapacity;
+	}
+
+	void WriteReport(FAutomationTestBase& Test, const TCHAR* Bench, const TSharedRef<FJsonObject>& Values)
+	{
+		const TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
+		Root->SetStringField(TEXT("bench"), Bench);
+		Root->SetStringField(TEXT("host"), FPlatformProcess::ComputerName());
+		Root->SetStringField(TEXT("config"), LexToString(FApp::GetBuildConfiguration()));
+		Root->SetObjectField(TEXT("values"), Values);
+		FString Json;
+		FJsonSerializer::Serialize(Root, TJsonWriterFactory<>::Create(&Json));
+		const FString Directory = FPaths::ProjectSavedDir() / TEXT("LightCams/perf");
+		IFileManager::Get().MakeDirectory(*Directory, true);
+		const FString Path = Directory / (FString(Bench) + TEXT(".json"));
+		if (!FFileHelper::SaveStringToFile(Json, *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)) Test.AddError(TEXT("cannot write ") + Path);
+		Test.AddInfo(FString::Printf(TEXT("LightCams perf: %s"), *Path));
+	}
+}
+
+using namespace FLightCamsPerfPrivate;
+
+TEST_CLASS_WITH_FLAGS(FLightCamsPerfSpec, "LightCams.Perf",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+{
+	TEST_METHOD(Evaluate)
+	{
+		constexpr int32 Frames = 10000;
+		FFakeSweeper Sweeper;
+		ULightCamsModeAsset* A = Mode();
+		ULightCamsModeAsset* B = Mode();
+		ULightCamsModeAsset* C = Mode();
+		TArray<ULightCamsModeAsset*> Modes{ A, B, C };
+		FLightCamsRuntime Runtime;
+		FLightCamsPose Pose;
+		Warm(Runtime, LightCamsTest::MakeRig(A), Modes, Sweeper, Pose);
+		FLightCamsMemoryProbe Before;
+		Runtime.GetMemoryProbe(Before);
+		const uint64 StageBefore = Runtime.GetCounters().StageEvaluations;
+		TArray<uint64> Samples;
+		Samples.Reserve(Frames);
+		const uint64 Begin = FPlatformTime::Cycles64();
+		for (int32 Frame = 0; Frame < Frames; ++Frame)
+		{
+			const uint64 FrameBegin = FPlatformTime::Cycles64();
+			ASSERT_THAT(IsTrue(Runtime.Evaluate(Context(Sweeper), nullptr, Pose)));
+			Samples.Add(FPlatformTime::Cycles64() - FrameBegin);
+		}
+		const uint64 Cycles = FPlatformTime::Cycles64() - Begin;
+		FLightCamsMemoryProbe After;
+		Runtime.GetMemoryProbe(After);
+		ASSERT_THAT(IsTrue(SameProbe(Before, After), TEXT("warmed runtime grew")));
+		ASSERT_THAT(AreEqual(static_cast<uint64>(Frames * 3), Runtime.GetCounters().StageEvaluations - StageBefore));
+		const TSharedRef<FJsonObject> Values = MakeShared<FJsonObject>();
+		Values->SetNumberField(TEXT("frames"), Frames);
+		Values->SetNumberField(TEXT("median_cycles_per_frame"), Samples[Samples.Num() / 2]);
+		Values->SetNumberField(TEXT("cycles_per_frame"), static_cast<double>(Cycles) / Frames);
+		Values->SetNumberField(TEXT("mode_arena_bytes"), After.ModeArenaBytes);
+		Values->SetNumberField(TEXT("capacity_growth"), 0);
+		WriteReport(*TestRunner, TEXT("Evaluate"), Values);
+	}
+
+	TEST_METHOD(Churn)
+	{
+		constexpr int32 Frames = 1000;
+		FFakeSweeper Sweeper;
+		TArray<ULightCamsModeAsset*> Modes{ Mode(), Mode(), Mode(), Mode() };
+		FLightCamsRuntime Runtime;
+		FLightCamsPose Pose;
+		Warm(Runtime, LightCamsTest::MakeRig(Modes[0]), Modes, Sweeper, Pose);
+		TArray<UObject*> Requesters;
+		for (int32 Index = 0; Index < Modes.Num(); ++Index)
+		{
+			UObject* Requester = NewObject<ULightCamsTestObject>();
+			Requesters.Add(Requester);
+			Runtime.GetResolver().Request(Requester, Modes[Index], Index);
+		}
+		Runtime.Evaluate(Context(Sweeper), nullptr, Pose);
+		FLightCamsMemoryProbe Before;
+		Runtime.GetMemoryProbe(Before);
+		TArray<uint64> Samples;
+		Samples.Reserve(Frames);
+		const uint64 Begin = FPlatformTime::Cycles64();
+		for (int32 Frame = 0; Frame < Frames; ++Frame)
+		{
+			if (Frame % 5 == 0)
+			{
+				Runtime.GetResolver().Request(Requesters[(Frame / 5) % Requesters.Num()], Modes[(Frame / 5) % Modes.Num()], 1);
+			}
+			const uint64 FrameBegin = FPlatformTime::Cycles64();
+			ASSERT_THAT(IsTrue(Runtime.Evaluate(Context(Sweeper), nullptr, Pose)));
+			Samples.Add(FPlatformTime::Cycles64() - FrameBegin);
+		}
+		const uint64 Cycles = FPlatformTime::Cycles64() - Begin;
+		FLightCamsMemoryProbe After;
+		Runtime.GetMemoryProbe(After);
+		ASSERT_THAT(IsTrue(SameProbe(Before, After), TEXT("warmed churn grew")));
+		const TSharedRef<FJsonObject> Values = MakeShared<FJsonObject>();
+		Values->SetNumberField(TEXT("frames"), Frames);
+		Values->SetNumberField(TEXT("switch_every_frames"), 5);
+		Values->SetNumberField(TEXT("cycles_per_frame"), static_cast<double>(Cycles) / Frames);
+		Values->SetNumberField(TEXT("capacity_growth"), 0);
+		WriteReport(*TestRunner, TEXT("Churn"), Values);
+	}
+
+	TEST_METHOD(Fleet)
+	{
+		constexpr int32 Frames = 500;
+		const TSharedRef<FJsonObject> Values = MakeShared<FJsonObject>();
+		for (const int32 Count : { 8, 64 })
+		{
+			FFakeSweeper Sweeper;
+			ULightCamsModeAsset* Asset = Mode();
+			ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(Asset);
+			TArray<FLightCamsRuntime> Fleet;
+			Fleet.Reserve(Count);
+			TArray<FLightCamsPose> Poses;
+			Poses.SetNum(Count);
+			for (int32 Index = 0; Index < Count; ++Index) { Fleet.AddDefaulted(); Fleet.Last().SetRig(Rig); ASSERT_THAT(IsTrue(Fleet.Last().Evaluate(Context(Sweeper), nullptr, Poses[Index]))); }
+			FLightCamsMemoryProbe Before;
+			Fleet[0].GetMemoryProbe(Before);
+			const uint64 Begin = FPlatformTime::Cycles64();
+			for (int32 Frame = 0; Frame < Frames; ++Frame) for (int32 Index = 0; Index < Count; ++Index) ASSERT_THAT(IsTrue(Fleet[Index].Evaluate(Context(Sweeper), nullptr, Poses[Index])));
+			const uint64 Cycles = FPlatformTime::Cycles64() - Begin;
+			for (const FLightCamsRuntime& Runtime : Fleet) { FLightCamsMemoryProbe After; Runtime.GetMemoryProbe(After); ASSERT_THAT(IsTrue(SameProbe(Before, After), TEXT("warmed fleet grew"))); }
+			Values->SetNumberField(FString::Printf(TEXT("fleet_%d_cycles_per_runtime_frame"), Count), static_cast<double>(Cycles) / (Frames * Count));
+		}
+		Values->SetNumberField(TEXT("capacity_growth"), 0);
+		WriteReport(*TestRunner, TEXT("Fleet"), Values);
+	}
+};
+#endif
