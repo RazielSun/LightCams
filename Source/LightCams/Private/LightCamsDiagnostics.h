@@ -2,9 +2,14 @@
 
 #pragma once
 
+#include "Containers/Array.h"
+#include "Containers/UnrealString.h"
 #include "HAL/LowLevelMemTracker.h"
 #include "Stats/Stats.h"
 
+class AHUD;
+class FDebugDisplayInfo;
+class UCanvas;
 class ULightCamsComponent;
 
 DECLARE_STATS_GROUP(TEXT("LightCams"), STATGROUP_LightCams, STATCAT_Advanced);
@@ -19,8 +24,18 @@ LLM_DECLARE_TAG(LightCams_State);
 namespace LightCamsDiagnostics
 {
 	bool IsScreenDebugEnabled();
+	/** lightcams.DrawProbes: world lines for camera sweeps and the pivot. Never in Shipping. */
+	bool IsDrawEnabled();
+	/** lightcams.LogCollision: one log line per frame from every collision solver. Never in Shipping. */
+	bool IsCollisionLogEnabled();
+	/** The component's state as text lines: rig, pose, pitch, hold, live stack, requests, parameters, applied hints. */
+	void DescribeComponent(const ULightCamsComponent& Component, TArray<FString>& OutLines);
 	void SetLiveModes(int32 Count);
 	void AddQuery();
 	void AddProbe();
 	void DumpComponent(const ULightCamsComponent& Component);
+#if !UE_BUILD_SHIPPING
+	/** `ShowDebug LightCams`: the state of the component that makes the HUD owner's view; the module registers it. */
+	void ShowDebug(AHUD* HUD, UCanvas* Canvas, const FDebugDisplayInfo& DisplayInfo, float& YL, float& YPos);
+#endif
 }

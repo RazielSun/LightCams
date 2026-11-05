@@ -13,5 +13,8 @@ public class LightCams : ModuleRules
 		PrivateIncludePaths.Add(System.IO.Path.Combine(ModuleDirectory, "Private", "Stages"));
 
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "GameplayTags" });
+
+		// Plugin base directory for the Config/Tags search path.
+		PrivateDependencyModuleNames.Add("Projects");
 	}
 }

@@ -6,6 +6,7 @@
 #include "LightCamsDiagnostics.h"
 #include "LightCamsRuntimePrivate.h"
 #include "LightCamsSolverCollision.h"
+#include "LightCamsTarget.h"
 #include "UObject/UObjectGlobals.h"
 #include "HAL/LowLevelMemTracker.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
@@ -13,10 +14,18 @@ LLM_DEFINE_TAG(LightCams_State);
 
 UE_DEFINE_GAMEPLAY_TAG(TAG_LightCams_Param_Shoulder, "LightCams.Param.Shoulder");
 UE_DEFINE_GAMEPLAY_TAG(TAG_LightCams_Param_AimAlpha, "LightCams.Param.AimAlpha");
+UE_DEFINE_GAMEPLAY_TAG(TAG_LightCams_Param_Zoom, "LightCams.Param.Zoom");
+UE_DEFINE_GAMEPLAY_TAG(TAG_LightCams_Param_ShakeScale, "LightCams.Param.ShakeScale");
+UE_DEFINE_GAMEPLAY_TAG(TAG_LightCams_Param_Combat, "LightCams.Param.Combat");
+UE_DEFINE_GAMEPLAY_TAG(TAG_LightCams_Param_CollisionStiffness, "LightCams.Param.CollisionStiffness");
+UE_DEFINE_GAMEPLAY_TAG(TAG_LightCams_Event_ViewKick, "LightCams.Event.ViewKick");
+UE_DEFINE_GAMEPLAY_TAG(TAG_LightCams_Event_FovPunch, "LightCams.Event.FovPunch");
+UE_DEFINE_GAMEPLAY_TAG(TAG_LightCams_Event_Trauma, "LightCams.Event.Trauma");
 
 bool FLightCamsPose::IsFinite() const
 {
-	return !Location.ContainsNaN() && !Rotation.ContainsNaN() && FMath::IsFinite(FOV) && !Pivot.ContainsNaN();
+	return !Location.ContainsNaN() && !Rotation.ContainsNaN() && FMath::IsFinite(FOV) && !Pivot.ContainsNaN()
+		&& FMath::IsFinite(OrthoWidth) && OrthoWidth >= 0.0f;
 }
 
 FLightCamsPose FLightCamsPose::Blend(const FLightCamsPose& A, const FLightCamsPose& B, float Alpha)
@@ -25,8 +34,27 @@ FLightCamsPose FLightCamsPose::Blend(const FLightCamsPose& A, const FLightCamsPo
 	Result.Location = FMath::Lerp(A.Location, B.Location, Alpha);
 	Result.Pivot = FMath::Lerp(A.Pivot, B.Pivot, Alpha);
 	Result.FOV = FMath::Lerp(A.FOV, B.FOV, Alpha);
+	// Same projection blends the width; a perspective/orthographic change switches at half weight.
+	const bool bSameProjection = (A.OrthoWidth > 0.0f) == (B.OrthoWidth > 0.0f);
+	Result.OrthoWidth = bSameProjection ? FMath::Lerp(A.OrthoWidth, B.OrthoWidth, Alpha) : (Alpha < 0.5f ? A.OrthoWidth : B.OrthoWidth);
 	Result.Rotation = A.Rotation + (B.Rotation - A.Rotation).GetNormalized() * Alpha;
 	Result.Rotation.Normalize();
+	return Result;
+}
+
+FLightCamsPose FLightCamsPose::BlendAimPoint(const FLightCamsPose& A, const FLightCamsPose& B, float Alpha, float AimDistance)
+{
+	FLightCamsPose Result = Blend(A, B, Alpha);
+	const double Reach = FMath::Max(static_cast<double>(AimDistance), 1.0);
+	const FVector AimA = A.Location + A.Rotation.Vector() * Reach;
+	const FVector AimB = B.Location + B.Rotation.Vector() * Reach;
+	const FVector Look = FMath::Lerp(AimA, AimB, Alpha) - Result.Location;
+	if (!Look.IsNearlyZero())
+	{
+		const double Roll = Result.Rotation.Roll;
+		Result.Rotation = Look.Rotation();
+		Result.Rotation.Roll = Roll;
+	}
 	return Result;
 }
 
@@ -67,6 +95,17 @@ float FLightCamsParams::Get(FGameplayTag Name, float DefaultValue) const
 		}
 	}
 	return DefaultValue;
+}
+
+const float* FLightCamsParams::Find(FGameplayTag Name) const
+{
+	const TPair<FGameplayTag, float>* Found = Values.FindByPredicate([&Name](const TPair<FGameplayTag, float>& Pair) { return Pair.Key == Name; });
+	return Found ? &Found->Value : nullptr;
+}
+
+bool FLightCamsParams::Remove(FGameplayTag Name)
+{
+	return Values.RemoveAll([&Name](const TPair<FGameplayTag, float>& Pair) { return Pair.Key == Name; }) > 0;
 }
 
 void FLightCamsParams::Reset()
@@ -146,6 +185,23 @@ namespace LightCamsRuntimePrivate
 		return true;
 	}
 
+	/** Fn(Node, State) for every config in order; State is null for a stateless one. Stops at the shorter array. */
+	template <typename T, typename F>
+	void ForEachNode(const TArray<TInstancedStruct<T>>& Configs, const TArray<int32>& ToSlot, const FLightCamsStateArena& Arena, F&& Fn)
+	{
+		const int32 Num = FMath::Min(Configs.Num(), ToSlot.Num());
+		for (int32 Index = 0; Index < Num; ++Index)
+		{
+			const int32 Slot = ToSlot[Index];
+			Fn(Configs[Index].Get(), Slot == INDEX_NONE ? nullptr : Arena.Get(Slot));
+		}
+	}
+
+	template <typename T>
+	void ResetNodes(const TArray<TInstancedStruct<T>>& Configs, const TArray<int32>& ToSlot, const FLightCamsStateArena& Arena)
+	{
+		ForEachNode(Configs, ToSlot, Arena, [](const T& Node, void* State) { if (State) { Node.Reset(State); } });
+	}
 }
 
 
@@ -271,20 +327,20 @@ void* FLightCamsStateArena::Get(int32 Slot) const
 	return Memory && Layout.Slots.IsValidIndex(Slot) ? Memory + Layout.Slots[Slot].Offset : nullptr;
 }
 
-void FLightCamsStateArena::AddReferencedObjects(FReferenceCollector& Collector, const UObject* Owner) const
+void FLightCamsStateArena::AddReferencedObjects(FReferenceCollector& Collector, const UObject* Owner)
 {
 	for (int32 Index = 0; Index < Initialized; ++Index)
 	{
-		UScriptStruct* Type = Layout.Slots[Index].Type;
-		Collector.AddReferencedObject(Type);
-		Collector.AddPropertyReferencesWithStructARO(Type, Memory + Layout.Slots[Index].Offset, Owner);
+		FLightCamsStateSlot& Slot = Layout.Slots[Index];
+		Collector.AddReferencedObject(Slot.Type);
+		Collector.AddPropertyReferencesWithStructARO(Slot.Type, Memory + Slot.Offset, Owner);
 	}
 }
 
 bool FLightCamsResolver::Request(UObject* Requester, ULightCamsModeAsset* Mode, int32 Priority)
 {
 	Prune();
-	if (!IsValid(Requester) || !IsValid(Mode) || !Mode->ValidateRuntime().bValid)
+	if (!IsValid(Requester) || !IsValid(Mode) || !Mode->IsRuntimeValid())
 	{
 		return false;
 	}
@@ -322,36 +378,56 @@ void FLightCamsResolver::Prune()
 	Rows.RemoveAll([](const FRow& Row) { return !IsValid(Row.Requester.Get()); });
 }
 
-ULightCamsModeAsset* FLightCamsResolver::Resolve(ULightCamsRigAsset* Rig, ULightCamsModeAsset* Fallback)
+ULightCamsModeAsset* FLightCamsResolver::Resolve(ULightCamsRigAsset* Rig, ULightCamsModeAsset* Fallback, int32* OutPriority)
 {
 	Prune();
 	FRow* Best = nullptr;
 	for (FRow& Row : Rows)
 	{
-		if (IsValid(Row.Mode) && Row.Mode->ValidateRuntime().bValid
+		if (IsValid(Row.Mode) && Row.Mode->IsRuntimeValid()
 			&& (!Best || Row.Priority > Best->Priority
 				|| (Row.Priority == Best->Priority && Row.Serial > Best->Serial)))
 		{
 			Best = &Row;
 		}
 	}
+	if (OutPriority)
+	{
+		*OutPriority = Best ? Best->Priority : MIN_int32;
+	}
 	if (Best)
 	{
 		return Best->Mode;
 	}
-	if (IsValid(Rig) && Rig->ValidateRuntime().bValid)
+	// The default mode, not the whole rig: a rig half-way through an edit (an empty solver just added) keeps its picture.
+	if (IsValid(Rig) && IsValid(Rig->DefaultMode) && Rig->DefaultMode->IsRuntimeValid())
 	{
 		return Rig->DefaultMode;
 	}
-	return IsValid(Fallback) && Fallback->ValidateRuntime().bValid ? Fallback : nullptr;
+	return IsValid(Fallback) && Fallback->IsRuntimeValid() ? Fallback : nullptr;
 }
 
-void FLightCamsResolver::AddReferencedObjects(FReferenceCollector& Collector) const
+void FLightCamsResolver::GetRequests(TArray<FLightCamsRequestInfo>& Out) const
 {
-	for (const FRow& Row : Rows)
+	// Winning order without touching the rows: priority, then the newest request.
+	TArray<const FRow*, TInlineAllocator<8>> Order;
+	for (const FRow& Row : Rows) { Order.Add(&Row); }
+	Order.Sort([](const FRow& A, const FRow& B)
 	{
-		ULightCamsModeAsset* Mode = Row.Mode;
-		Collector.AddReferencedObject(Mode);
+		return A.Priority != B.Priority ? A.Priority > B.Priority : A.Serial > B.Serial;
+	});
+	Out.Reset(Order.Num());
+	for (const FRow* Row : Order)
+	{
+		Out.Add({ Row->Requester, Row->Mode, Row->Priority });
+	}
+}
+
+void FLightCamsResolver::AddReferencedObjects(FReferenceCollector& Collector)
+{
+	for (FRow& Row : Rows)
+	{
+		Collector.AddReferencedObject(Row.Mode);
 	}
 }
 
@@ -405,37 +481,130 @@ void FLightCamsRuntime::SetRig(ULightCamsRigAsset* InRig)
 	Live.Reset();
 	RigArena.Reset();
 	RigLayout = {};
+	RigKey = {};
 	RigSolverToSlot.Reset();
 	RigAdditiveToSlot.Reset();
 	bHasBasePose = false;
 	BasePose = {};
 	Rig = nullptr;
+	bRigSuspended = false;
+	bWarnedRigSuspended = false;
+	TopPriority = MIN_int32;
+	TopTime = 0.0f;
+	CheckedGeneration = LightCamsValidationGeneration();
 
-	if (!IsValid(InRig) || !InRig->ValidateRuntime().bValid)
+	if (!IsValid(InRig) || !InRig->IsRuntimeValid())
 	{
 		return;
 	}
+	Rig = InRig;
+	if (!BuildRigLayout())
+	{
+		Rig = nullptr;
+	}
+}
 
+bool FLightCamsRuntime::BuildRigLayout()
+{
+	RigArena.Reset();
+	RigKey = {};
 	FString Error;
-	if (!RigLayout.BuildRig(InRig->Solvers, InRig->Additives, RigSolverToSlot, RigAdditiveToSlot, &Error)
+	if (!RigLayout.BuildRig(Rig->Solvers, Rig->Additives, RigSolverToSlot, RigAdditiveToSlot, &Error)
 		|| !RigArena.Initialize(RigLayout))
 	{
 		RigLayout = {};
 		RigSolverToSlot.Reset();
 		RigAdditiveToSlot.Reset();
+		return false;
+	}
+	RigKey.Append(Rig->Solvers);
+	RigKey.Append(Rig->Additives);
+	ResetRigState();
+	return true;
+}
+
+void FLightCamsRuntime::ResetRigState()
+{
+	LightCamsRuntimePrivate::ResetNodes(Rig->Solvers, RigSolverToSlot, RigArena);
+	LightCamsRuntimePrivate::ResetNodes(Rig->Additives, RigAdditiveToSlot, RigArena);
+}
+
+bool FLightCamsRuntime::BuildModeLayout(FCache& Entry)
+{
+	Entry.Arena.Reset();
+	Entry.Key = {};
+	FString Error;
+	if (!Entry.Layout.Build(Entry.Mode->Stages, &Error) || !Entry.Arena.Initialize(Entry.Layout))
+	{
+		Entry.Layout = {};
+		return false;
+	}
+	Entry.Key.Append(Entry.Mode->Stages);
+	return true;
+}
+
+bool FLightCamsRuntime::HasLayoutCountMismatch() const
+{
+	if (Rig && (RigSolverToSlot.Num() != Rig->Solvers.Num() || RigAdditiveToSlot.Num() != Rig->Additives.Num()))
+	{
+		return true;
+	}
+	return Cache.ContainsByPredicate([](const FCache& Entry)
+	{
+		return Entry.Mode && Entry.Layout.ConfigToSlot.Num() != Entry.Mode->Stages.Num();
+	});
+}
+
+void FLightCamsRuntime::RefreshLayouts()
+{
+	// A mode that became invalid leaves the stack and the cache; the resolver picks what replaces it.
+	for (int32 Index = Cache.Num() - 1; Index >= 0; --Index)
+	{
+		FCache& Entry = Cache[Index];
+		bool bKeep = IsValid(Entry.Mode) && Entry.Mode->IsRuntimeValid();
+		if (bKeep)
+		{
+			FLightCamsLayoutKey Key;
+			Key.Append(Entry.Mode->Stages);
+			if (!(Key == Entry.Key))
+			{
+				// Added, removed or retyped stages: the old state belongs to other stages, so it starts over.
+				bKeep = BuildModeLayout(Entry);
+				if (bKeep) { ResetModeState(Entry); }
+			}
+		}
+		if (!bKeep)
+		{
+			UE_LOG(LogLightCams, Warning, TEXT("LightCams mode %s became invalid while in use; it leaves the stack."), *GetNameSafe(Entry.Mode));
+			ULightCamsModeAsset* Dropped = Entry.Mode;
+			Live.RemoveAll([Dropped](const FLightCamsLiveEntry& LiveEntry) { return LiveEntry.Mode == Dropped; });
+			Cache.RemoveAt(Index, 1, EAllowShrinking::No);
+		}
+	}
+	if (!Live.IsEmpty())
+	{
+		Live[0].SetWeight(1.0f);
+	}
+	if (!Rig)
+	{
 		return;
 	}
-	Rig = InRig;
-	for (int32 Index = 0; Index < Rig->Solvers.Num(); ++Index)
+	if (!Rig->IsRuntimeValid())
 	{
-		const int32 Slot = RigSolverToSlot[Index];
-		if (Slot != INDEX_NONE) { Rig->Solvers[Index].Get().Reset(RigArena.Get(Slot)); }
+		if (!bWarnedRigSuspended)
+		{
+			UE_LOG(LogLightCams, Warning, TEXT("LightCams rig %s became invalid while in use (%s); its solvers and additives are off until it is valid again."),
+				*GetNameSafe(Rig), *Rig->ValidateRuntime().Reason);
+			bWarnedRigSuspended = true;
+		}
+		bRigSuspended = true;
+		return;
 	}
-	for (int32 Index = 0; Index < Rig->Additives.Num(); ++Index)
-	{
-		const int32 Slot = RigAdditiveToSlot[Index];
-		if (Slot != INDEX_NONE) { Rig->Additives[Index].Get().Reset(RigArena.Get(Slot)); }
-	}
+	bWarnedRigSuspended = false;
+	FLightCamsLayoutKey Key;
+	Key.Append(Rig->Solvers);
+	Key.Append(Rig->Additives);
+	bRigSuspended = !(Key == RigKey) && !BuildRigLayout();
 }
 
 void FLightCamsRuntime::Reset()
@@ -454,28 +623,68 @@ void FLightCamsRuntime::ResetPitchLimits()
 	bPitchAdvanced = false;
 }
 
+bool FLightCamsRuntime::SendEvent(const FLightCamsEvent& Event)
+{
+	if (!IsRigUsable() || !Event.Type.IsValid() || !Event.IsFinite()) { return false; }
+	bool bAccepted = false;
+	auto Send = [&Event, &bAccepted](const FLightCamsNode& Node, void* State) { bAccepted |= Node.HandleEvent(State, Event); };
+	LightCamsRuntimePrivate::ForEachNode(Rig->Solvers, RigSolverToSlot, RigArena, Send);
+	LightCamsRuntimePrivate::ForEachNode(Rig->Additives, RigAdditiveToSlot, RigArena, Send);
+	return bAccepted;
+}
+
 bool FLightCamsRuntime::AddViewKick(const FRotator& Kick)
 {
-	bool bAccepted = false;
-	if (!Rig || Kick.ContainsNaN()) { return false; }
-	for (int32 Index = 0; Index < Rig->Additives.Num(); ++Index)
-	{
-		const int32 Slot = RigAdditiveToSlot[Index];
-		bAccepted |= Slot != INDEX_NONE && Rig->Additives[Index].Get().QueueViewKick(RigArena.Get(Slot), Kick);
-	}
-	return bAccepted;
+	FLightCamsEvent Event;
+	Event.Type = TAG_LightCams_Event_ViewKick;
+	Event.Rotation = Kick;
+	return SendEvent(Event);
 }
 
 bool FLightCamsRuntime::AddFovPunch(float Degrees)
 {
-	bool bAccepted = false;
-	if (!Rig || !FMath::IsFinite(Degrees)) { return false; }
-	for (int32 Index = 0; Index < Rig->Additives.Num(); ++Index)
+	FLightCamsEvent Event;
+	Event.Type = TAG_LightCams_Event_FovPunch;
+	Event.Amount = Degrees;
+	return SendEvent(Event);
+}
+
+bool FLightCamsRuntime::AddTrauma(float Amount)
+{
+	FLightCamsEvent Event;
+	Event.Type = TAG_LightCams_Event_Trauma;
+	Event.Amount = Amount;
+	return SendEvent(Event);
+}
+
+float FLightCamsRuntime::GetLiveContribution(int32 Index) const
+{
+	if (!Live.IsValidIndex(Index))
 	{
-		const int32 Slot = RigAdditiveToSlot[Index];
-		bAccepted |= Slot != INDEX_NONE && Rig->Additives[Index].Get().QueueFovPunch(RigArena.Get(Slot), Degrees);
+		return 0.0f;
 	}
-	return bAccepted;
+	float Contribution = Live[Index].Weight;
+	for (int32 Above = Index + 1; Above < Live.Num(); ++Above)
+	{
+		Contribution *= 1.0f - Live[Above].Weight;
+	}
+	return Contribution;
+}
+
+float FLightCamsRuntime::GetModeWeight(const ULightCamsModeAsset* Mode) const
+{
+	float Weight = 0.0f;
+	for (int32 Index = 0; Index < Live.Num(); ++Index)
+	{
+		Weight += Mode && Live[Index].Mode == Mode ? GetLiveContribution(Index) : 0.0f;
+	}
+	return Weight;
+}
+
+float FLightCamsRuntime::GetHoldRemaining() const
+{
+	const ULightCamsModeAsset* Top = GetTopMode();
+	return Top ? FMath::Max(0.0f, Top->MinActiveTime - TopTime) : 0.0f;
 }
 
 namespace LightCamsPitchPrivate
@@ -496,7 +705,7 @@ bool FLightCamsRuntime::AdvancePitchLimits(float DeltaTime, uint64 FrameCounter)
 	{
 		return false;
 	}
-	const float Speed = Rig ? Rig->PitchLimitBlendSpeed : 180.0f;
+	const float Speed = IsRigUsable() ? Rig->PitchLimitBlendSpeed : 180.0f;
 	if (!bPitchAdvanced || !(Speed > 0.0f))
 	{
 		EffectivePitch = DesiredPitch;
@@ -514,7 +723,7 @@ bool FLightCamsRuntime::AdvancePitchLimits(float DeltaTime, uint64 FrameCounter)
 
 FLightCamsRuntime::FCache* FLightCamsRuntime::FindOrCreate(ULightCamsModeAsset* Mode)
 {
-	if (!IsValid(Mode) || !Mode->ValidateRuntime().bValid)
+	if (!IsValid(Mode) || !Mode->IsRuntimeValid())
 	{
 		return nullptr;
 	}
@@ -525,8 +734,7 @@ FLightCamsRuntime::FCache* FLightCamsRuntime::FindOrCreate(ULightCamsModeAsset* 
 
 	FCache& Added = Cache.AddDefaulted_GetRef();
 	Added.Mode = Mode;
-	FString Error;
-	if (!Added.Layout.Build(Mode->Stages, &Error) || !Added.Arena.Initialize(Added.Layout))
+	if (!BuildModeLayout(Added))
 	{
 		Cache.Pop(EAllowShrinking::No);
 		return nullptr;
@@ -542,7 +750,7 @@ FLightCamsRuntime::FCache* FLightCamsRuntime::FindOrCreate(ULightCamsModeAsset* 
 void FLightCamsRuntime::SelectBlend(ULightCamsModeAsset* From, ULightCamsModeAsset* To, FLightCamsLiveEntry& Entry) const
 {
 	const FLightCamsTransition* Chosen = nullptr;
-	if (Rig)
+	if (IsRigUsable())
 	{
 		Chosen = Rig->Transitions.FindByPredicate([From, To](const FLightCamsTransition& T) { return T.From == From && T.To == To; });
 		if (!Chosen)
@@ -555,25 +763,20 @@ void FLightCamsRuntime::SelectBlend(ULightCamsModeAsset* From, ULightCamsModeAss
 		Entry.BlendTime = Chosen->BlendTime;
 		Entry.Function = Chosen->BlendFunction;
 		Entry.Exponent = Chosen->BlendExponent;
+		Entry.Space = Chosen->BlendSpace;
 	}
 	else
 	{
 		Entry.BlendTime = To ? To->BlendIn : 0.0f;
 		Entry.Function = To ? To->BlendFunction : ELightCamsBlendFunction::Linear;
 		Entry.Exponent = To ? To->BlendExponent : 1.0f;
+		Entry.Space = To ? To->BlendSpace : ELightCamsBlendSpace::Linear;
 	}
 }
 
 void FLightCamsRuntime::ResetModeState(FCache& Entry)
 {
-	for (int32 Index = 0; Index < Entry.Mode->Stages.Num(); ++Index)
-	{
-		const int32 Slot = Entry.Layout.ConfigToSlot[Index];
-		if (Slot != INDEX_NONE)
-		{
-			Entry.Mode->Stages[Index].Get().Reset(Entry.Arena.Get(Slot));
-		}
-	}
+	LightCamsRuntimePrivate::ResetNodes(Entry.Mode->Stages, Entry.Layout.ConfigToSlot, Entry.Arena);
 }
 
 void FLightCamsRuntime::HandOver(const FCache& Outgoing, FCache& Incoming)
@@ -693,14 +896,13 @@ void FLightCamsRuntime::EvaluateMode(const FLightCamsContext& Context, FCache& E
 	FLightCamsContext ModeContext = Context;
 	ModeContext.PitchMin = EffectivePitch.Min;
 	ModeContext.PitchMax = EffectivePitch.Max;
-	for (int32 Index = 0; Index < Entry.Mode->Stages.Num(); ++Index)
-	{
-		const int32 Slot = Entry.Layout.ConfigToSlot[Index];
-		Entry.Mode->Stages[Index].Get().Evaluate(
-			ModeContext, Slot == INDEX_NONE ? nullptr : Entry.Arena.Get(Slot), Pose);
-		++Counters.StageEvaluations;
-		INC_DWORD_STAT(STAT_LightCams_Stages);
-	}
+	LightCamsRuntimePrivate::ForEachNode(Entry.Mode->Stages, Entry.Layout.ConfigToSlot, Entry.Arena,
+		[this, &ModeContext, &Pose](const FLightCamsStage& Stage, void* State)
+		{
+			Stage.Evaluate(ModeContext, State, Pose);
+			++Counters.StageEvaluations;
+			INC_DWORD_STAT(STAT_LightCams_Stages);
+		});
 }
 
 bool FLightCamsRuntime::BlendStack(const FLightCamsContext& Context, FLightCamsPose& OutPose)
@@ -715,7 +917,18 @@ bool FLightCamsRuntime::BlendStack(const FLightCamsContext& Context, FLightCamsP
 		}
 		FLightCamsPose ModePose;
 		EvaluateMode(Context, *Cached, ModePose);
-		OutPose = bFirst ? ModePose : FLightCamsPose::Blend(OutPose, ModePose, Entry.Weight);
+		if (bFirst)
+		{
+			OutPose = ModePose;
+		}
+		else if (Entry.Space == ELightCamsBlendSpace::AimPoint)
+		{
+			OutPose = FLightCamsPose::BlendAimPoint(OutPose, ModePose, Entry.Weight, IsRigUsable() ? Rig->BlendAimDistance : 2000.0f);
+		}
+		else
+		{
+			OutPose = FLightCamsPose::Blend(OutPose, ModePose, Entry.Weight);
+		}
 		bFirst = false;
 	}
 	return true;
@@ -725,47 +938,77 @@ void FLightCamsRuntime::EvaluateSolvers(const FLightCamsContext& Context, FLight
 {
 	SCOPE_CYCLE_COUNTER(STAT_LightCams_Solve);
 	TRACE_CPUPROFILER_EVENT_SCOPE(LightCams_Solve);
-	if (!Rig) { return; }
-	for (int32 Index = 0; Index < Rig->Solvers.Num(); ++Index)
-	{
-		const int32 Slot = RigSolverToSlot[Index];
-		Rig->Solvers[Index].Get().Solve(
-			Context, Slot == INDEX_NONE ? nullptr : RigArena.Get(Slot), InOutPose);
-		++Counters.SolverEvaluations;
-	}
+	if (!IsRigUsable()) { return; }
+	LightCamsRuntimePrivate::ForEachNode(Rig->Solvers, RigSolverToSlot, RigArena,
+		[this, &Context, &InOutPose](const FLightCamsSolver& Solver, void* State)
+		{
+			Solver.Solve(Context, State, InOutPose);
+			++Counters.SolverEvaluations;
+		});
 }
 
 void FLightCamsRuntime::EvaluateAdditives(const FLightCamsContext& Context, FLightCamsPose& InOutPose)
 {
-	if (!Rig) { return; }
-	for (int32 Index = 0; Index < Rig->Additives.Num(); ++Index)
-	{
-		const int32 Slot = RigAdditiveToSlot[Index];
-		Rig->Additives[Index].Get().Apply(
-			Context, Slot == INDEX_NONE ? nullptr : RigArena.Get(Slot), InOutPose);
-		++Counters.AdditiveEvaluations;
-	}
+	if (!IsRigUsable()) { return; }
+	LightCamsRuntimePrivate::ForEachNode(Rig->Additives, RigAdditiveToSlot, RigArena,
+		[this, &Context, &InOutPose](const FLightCamsAdditive& Additive, void* State)
+		{
+			Additive.Apply(Context, State, InOutPose);
+			++Counters.AdditiveEvaluations;
+		});
 }
 
 bool FLightCamsRuntime::Evaluate(
-	const FLightCamsContext& Context,
+	const FLightCamsContext& InContext,
 	ULightCamsModeAsset* Fallback,
 	FLightCamsPose& OutPose)
 {
 	SCOPE_CYCLE_COUNTER(STAT_LightCams_Evaluate);
 	TRACE_CPUPROFILER_EVENT_SCOPE(LightCams_Evaluate);
-	if (!Context.IsFinite())
+	if (!InContext.IsFinite())
 	{
 		return false;
 	}
-	ULightCamsModeAsset* Mode = Resolver.Resolve(Rig, Fallback);
+	// An edited asset (Details during play, scripts) gets layouts that match it before anything indexes its state.
+	const uint32 Generation = LightCamsValidationGeneration();
+	if (Generation != CheckedGeneration || HasLayoutCountMismatch())
+	{
+		CheckedGeneration = Generation;
+		RefreshLayouts();
+	}
+	// Every stage and solver reads one description of the target per evaluation.
+	FLightCamsTargetInfo Described;
+	FLightCamsContext Context = InContext;
+	if (!Context.TargetInfo)
+	{
+		LightCamsTarget::Describe(Context.Target.Get(), Described);
+		Context.TargetInfo = &Described;
+	}
+	int32 Priority = MIN_int32;
+	ULightCamsModeAsset* Mode = Resolver.Resolve(Rig, Fallback, &Priority);
+	ULightCamsModeAsset* Top = GetTopMode();
+	if (Top && Mode != Top && Priority <= TopPriority && TopTime < Top->MinActiveTime && Top->IsRuntimeValid())
+	{
+		// MinActiveTime holds the top against everything but a request above the one that pushed it.
+		Mode = Top;
+		Priority = TopPriority;
+	}
 	if (!Push(Mode) || Live.IsEmpty())
 	{
 		return false;
 	}
-	if (const ULightCamsModeAsset* Top = GetTopMode())
+	if (Mode != Top)
 	{
-		DesiredPitch = { Top->PitchMin, Top->PitchMax };
+		TopTime = 0.0f;
+	}
+	TopPriority = Priority;
+	if (Context.DeltaTime > 0.0f)
+	{
+		TopTime += Context.DeltaTime;
+	}
+	if (const ULightCamsModeAsset* Pushed = GetTopMode())
+	{
+		DesiredPitch = { Pushed->PitchMin, Pushed->PitchMax };
 	}
 	if (!bPitchAdvanced)
 	{
@@ -779,7 +1022,18 @@ bool FLightCamsRuntime::Evaluate(
 	{
 		return false;
 	}
+	// Solvers run on the blended pose; modes that opt out (a camera placed in the level) take that share back unsolved.
+	float SolverWeight = 0.0f;
+	for (int32 Index = 0; Index < Live.Num(); ++Index)
+	{
+		SolverWeight += Live[Index].Mode && Live[Index].Mode->bSolvers ? GetLiveContribution(Index) : 0.0f;
+	}
+	const FLightCamsPose Unsolved = Result;
 	EvaluateSolvers(Context, Result);
+	if (SolverWeight < 1.0f - UE_KINDA_SMALL_NUMBER)
+	{
+		Result = FLightCamsPose::Blend(Unsolved, Result, FMath::Clamp(SolverWeight, 0.0f, 1.0f));
+	}
 	if (!Result.IsFinite())
 	{
 		return false;
@@ -828,21 +1082,18 @@ void FLightCamsRuntime::GetMemoryProbe(FLightCamsMemoryProbe& Out) const
 	Out.RequestCapacity = Resolver.Capacity();
 }
 
-void FLightCamsRuntime::AddReferencedObjects(FReferenceCollector& Collector, const UObject* Owner) const
+void FLightCamsRuntime::AddReferencedObjects(FReferenceCollector& Collector, const UObject* Owner)
 {
-	ULightCamsRigAsset* StrongRig = Rig;
-	Collector.AddReferencedObject(StrongRig);
+	Collector.AddReferencedObject(Rig);
 	Resolver.AddReferencedObjects(Collector);
-	for (const FCache& Entry : Cache)
+	for (FCache& Entry : Cache)
 	{
-		ULightCamsModeAsset* Mode = Entry.Mode;
-		Collector.AddReferencedObject(Mode);
+		Collector.AddReferencedObject(Entry.Mode);
 		Entry.Arena.AddReferencedObjects(Collector, Owner);
 	}
-	for (const FLightCamsLiveEntry& Entry : Live)
+	for (FLightCamsLiveEntry& Entry : Live)
 	{
-		ULightCamsModeAsset* Mode = Entry.Mode;
-		Collector.AddReferencedObject(Mode);
+		Collector.AddReferencedObject(Entry.Mode);
 	}
 	RigArena.AddReferencedObjects(Collector, Owner);
 }

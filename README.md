@@ -3,7 +3,7 @@
 A light, data-driven camera plugin for Unreal Engine: Data Asset modes made of C++ stages, a plain-C++ runtime
 that needs no world to test, and one collision solve after the blend.
 
-**Status:** internal, not released. Version 0.1.0 (beta). Public distribution is blocked on the
+**Status:** internal, not released. Version 0.5.0 (beta); changes in [CHANGELOG.md](CHANGELOG.md). Public distribution is blocked on the
 provenance gate: the owner must approve [docs/provenance.md](docs/provenance.md) and the notices before any
 release.
 
@@ -11,7 +11,7 @@ release.
 
 | Module | Type | Purpose |
 |---|---|---|
-| `LightCams` | Runtime | Camera runtime. Depends only on `Core`, `CoreUObject`, `Engine`, `GameplayTags`. |
+| `LightCams` | Runtime | Camera runtime, presets, adoption and scripting library. Depends on `Core`, `CoreUObject`, `Engine`, `GameplayTags` (+ `Projects` privately). |
 | `LightCamsTests` | DeveloperTool | Headless CQTest specs; no game code. |
 
 ## Documents

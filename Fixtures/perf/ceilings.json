@@ -1,5 +1,6 @@
 {
  "Evaluate.capacity_growth": 0,
  "Churn.capacity_growth": 0,
- "Fleet.capacity_growth": 0
+ "Fleet.capacity_growth": 0,
+ "Shipped.capacity_growth": 0
 }

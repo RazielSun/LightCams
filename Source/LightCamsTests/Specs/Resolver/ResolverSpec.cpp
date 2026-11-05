@@ -50,6 +50,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsResolverSpec, "LightCams.Resolver",
 		ASSERT_THAT(AreEqual(0, Resolver.Num()));
 
 		Rig->DefaultMode = NewObject<ULightCamsModeAsset>();
+		LightCamsInvalidateValidation();
 		ASSERT_THAT(IsTrue(Resolver.Resolve(Rig, BuiltIn) == BuiltIn));
 		ASSERT_THAT(IsTrue(Resolver.Resolve(Rig, BuiltIn) == BuiltIn));
 	}
@@ -63,6 +64,8 @@ TEST_CLASS_WITH_FLAGS(FLightCamsResolverSpec, "LightCams.Resolver",
 		ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(Default);
 		ASSERT_THAT(IsTrue(Resolver.Request(Requester, Requested, 1)));
 		Requested->BlendIn = -1.0f;
+		// Runtime edits of validated assets announce themselves; editor edits do it in PostEditChangeProperty.
+		LightCamsInvalidateValidation();
 		ASSERT_THAT(IsTrue(Resolver.Resolve(Rig, nullptr) == Default));
 		ASSERT_THAT(AreEqual(1, Resolver.Num()));
 	}

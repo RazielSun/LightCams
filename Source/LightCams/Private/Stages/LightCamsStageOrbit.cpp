@@ -2,7 +2,7 @@
 
 #include "LightCamsStageOrbit.h"
 
-#include "GameFramework/Character.h"
+#include "LightCamsTarget.h"
 
 namespace FLightCamsStageOrbitPrivate
 {
@@ -10,12 +10,6 @@ namespace FLightCamsStageOrbitPrivate
 	{
 		const FRichCurve* Rich = Curve.GetRichCurveConst();
 		return Rich ? Rich->Eval(Pitch) : 0.0f;
-	}
-
-	float CapsuleCenterDrop(const AActor* Target)
-	{
-		const ACharacter* Character = Cast<ACharacter>(Target);
-		return Character ? Character->GetClass()->GetDefaultObject<ACharacter>()->BaseEyeHeight : 0.0f;
 	}
 }
 
@@ -36,7 +30,8 @@ void FLightCamsStage_OrbitByPitch::Evaluate(const FLightCamsContext& Context, vo
 	Pose.Location = Pose.Pivot + Pose.Rotation.RotateVector(Arm);
 	if (bOffsetArmFromCapsuleCenter)
 	{
-		Pose.Location.Z -= CapsuleCenterDrop(Context.Target.Get());
+		FLightCamsTargetInfo Scratch;
+		Pose.Location.Z -= LightCamsTarget::Get(Context, Scratch).EyeHeight;
 	}
 }
 

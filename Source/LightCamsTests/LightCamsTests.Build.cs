@@ -14,6 +14,6 @@ public class LightCamsTests : ModuleRules
 		// Specs include their shared helpers as "Support/<Header>.h".
 		PrivateIncludePaths.Add(System.IO.Path.Combine(ModuleDirectory, "Specs"));
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "GameplayTags", "Json", "LightCams", "CQTest" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "AssetRegistry", "Core", "CoreUObject", "Engine", "EngineSettings", "GameplayTags", "Json", "LightCams", "CQTest" });
 	}
 }

@@ -2,9 +2,12 @@
 
 #pragma once
 
+#include "Components/ActorComponent.h"
+#include "GameFramework/Pawn.h"
 #include "LightCamsComponent.h"
 #include "LightCamsPlayerCameraManager.h"
 #include "LightCamsRuntime.h"
+#include "LightCamsTarget.h"
 #include "LightCamsTestTypes.generated.h"
 
 USTRUCT()
@@ -163,10 +166,22 @@ struct FLightCamsTestAdditive : public FLightCamsAdditive
 
 	ELightCamsTestStateType StateType = ELightCamsTestStateType::None;
 	float FOV = 0.0f;
+	/** Events of this type are counted in EventAmounts; others are ignored. */
+	FGameplayTag EventType;
+	int32 MaxCount = 0;
+
+	static inline float EventAmounts = 0.0f;
 
 	virtual UScriptStruct* GetStateType() const override
 	{
 		return StateType == ELightCamsTestStateType::State64 ? FLightCamsTestState64::StaticStruct() : nullptr;
+	}
+	virtual int32 GetMaxCount() const override { return MaxCount; }
+	virtual bool HandleEvent(void*, const FLightCamsEvent& Event) const override
+	{
+		if (!EventType.IsValid() || Event.Type != EventType) return false;
+		EventAmounts += Event.Amount;
+		return true;
 	}
 	virtual void Apply(const FLightCamsContext&, void*, FLightCamsPose& InOutPose) const override
 	{
@@ -180,9 +195,61 @@ class ULightCamsTestComponent : public ULightCamsComponent
 	GENERATED_BODY()
 
 public:
-	void EvaluateView(float DeltaTime, FMinimalViewInfo& OutView) { GetCameraView(DeltaTime, OutView); }
+	/** One pipeline step, also several within one engine frame (GetCameraView steps once per frame). */
+	void EvaluateView(float DeltaTime, FMinimalViewInfo& OutView) { EvaluateViewNow(DeltaTime, OutView); }
+	void FrameView(float DeltaTime, FMinimalViewInfo& OutView) { GetCameraView(DeltaTime, OutView); }
 	void StartPlay() { BeginPlay(); }
 	void FinishPlay() { EndPlay(EEndPlayReason::Destroyed); }
+};
+
+/** A pawn that describes itself as a LightCams target; only what a test sets changes the defaults. */
+UCLASS()
+class ALightCamsTestTarget : public APawn, public ILightCamsTargetProvider
+{
+	GENERATED_BODY()
+
+public:
+	TOptional<FVector> EyePivot;
+	FVector Velocity = FVector::ZeroVector;
+	float CrouchOffset = 0.0f;
+
+	virtual void DescribeLightCamsTarget(FLightCamsTargetInfo& Info) const override
+	{
+		if (EyePivot) { Info.EyePivot = *EyePivot; }
+		Info.Velocity = Velocity;
+		Info.CrouchOffset = CrouchOffset;
+	}
+};
+
+/** A component that describes its owner as a LightCams target. */
+UCLASS()
+class ULightCamsTestTargetComponent : public UActorComponent, public ILightCamsTargetProvider
+{
+	GENERATED_BODY()
+
+public:
+	FVector EyePivot = FVector::ZeroVector;
+
+	virtual void DescribeLightCamsTarget(FLightCamsTargetInfo& Info) const override { Info.EyePivot = EyePivot; }
+};
+
+/** A scene component with one socket, "Tip", at TipOffset: what a skeletal mesh's head socket is to the Pivot stage. */
+UCLASS()
+class ULightCamsTestSocketComponent : public USceneComponent
+{
+	GENERATED_BODY()
+
+public:
+	static inline const FName Tip = TEXT("Tip");
+	FVector TipOffset = FVector::ZeroVector;
+
+	virtual bool HasAnySockets() const override { return true; }
+	virtual bool DoesSocketExist(FName Name) const override { return Name == Tip; }
+	virtual FTransform GetSocketTransform(FName Name, ERelativeTransformSpace Space = RTS_World) const override
+	{
+		const FTransform Relative(TipOffset);
+		return Name == Tip && Space == RTS_World ? Relative * GetComponentTransform() : Super::GetSocketTransform(Name, Space);
+	}
 };
 
 /** A manager whose active component is chosen by the test; the real selection has its own rows. */

@@ -33,9 +33,10 @@ void FLightCamsAdditive_ViewKick::Reset(void* State) const
 	*static_cast<FLightCamsViewKickState*>(State) = FLightCamsViewKickState();
 }
 
-bool FLightCamsAdditive_ViewKick::QueueViewKick(void* State, const FRotator& Kick) const
+bool FLightCamsAdditive_ViewKick::HandleEvent(void* State, const FLightCamsEvent& Event) const
 {
-	if (!State || Kick.ContainsNaN())
+	const FRotator& Kick = Event.Rotation;
+	if (!State || Event.Type != TAG_LightCams_Event_ViewKick || Kick.ContainsNaN())
 	{
 		return false;
 	}
@@ -106,9 +107,10 @@ float FLightCamsAdditive_FovPunch::Sample(float Elapsed) const
 	return Rich ? Rich->Eval(FMath::Clamp(Elapsed / Duration, 0.0f, 1.0f)) : 0.0f;
 }
 
-bool FLightCamsAdditive_FovPunch::QueueFovPunch(void* State, float Degrees) const
+bool FLightCamsAdditive_FovPunch::HandleEvent(void* State, const FLightCamsEvent& Event) const
 {
-	if (!State || !FMath::IsFinite(Degrees))
+	const float Degrees = Event.Amount;
+	if (!State || Event.Type != TAG_LightCams_Event_FovPunch || !FMath::IsFinite(Degrees))
 	{
 		return false;
 	}
@@ -148,4 +150,69 @@ void FLightCamsAdditive_FovPunch::Apply(const FLightCamsContext& Context, void* 
 	{
 		Pose.FOV = FMath::Clamp(Pose.FOV + Typed.Amplitude * Sample(Typed.Elapsed), 1.0f, 179.0f);
 	}
+}
+
+FLightCamsAdditive_Trauma::FLightCamsAdditive_Trauma()
+	: ScaleParam(TAG_LightCams_Param_ShakeScale)
+{
+}
+
+FLightCamsValidationResult FLightCamsAdditive_Trauma::Validate() const
+{
+	if (MaxAngles.ContainsNaN() || MaxOffset.ContainsNaN() || !FMath::IsFinite(Frequency) || Frequency <= 0.0f
+		|| !FMath::IsFinite(DecayPerSecond) || DecayPerSecond < 0.0f || !FMath::IsFinite(Exponent) || Exponent <= 0.0f)
+	{
+		return FLightCamsValidationResult::Invalid(TEXT("Trauma amplitude, frequency, decay or exponent is invalid"));
+	}
+	return FLightCamsValidationResult::Valid();
+}
+
+void FLightCamsAdditive_Trauma::Reset(void* State) const
+{
+	*static_cast<FLightCamsTraumaState*>(State) = FLightCamsTraumaState();
+}
+
+bool FLightCamsAdditive_Trauma::HandleEvent(void* State, const FLightCamsEvent& Event) const
+{
+	const float Amount = Event.Amount;
+	if (!State || Event.Type != TAG_LightCams_Event_Trauma || !FMath::IsFinite(Amount))
+	{
+		return false;
+	}
+	FLightCamsTraumaState& Typed = *static_cast<FLightCamsTraumaState*>(State);
+	Typed.Pending = FMath::Clamp(Typed.Pending + Amount, -1.0f, 1.0f);
+	return true;
+}
+
+void FLightCamsAdditive_Trauma::Apply(const FLightCamsContext& Context, void* State, FLightCamsPose& Pose) const
+{
+	FLightCamsTraumaState& Typed = *static_cast<FLightCamsTraumaState*>(State);
+	if (Context.DeltaTime <= 0.0f)
+	{
+		return;
+	}
+	Typed.Trauma = FMath::Clamp(Typed.Trauma + Typed.Pending, 0.0f, 1.0f);
+	Typed.Pending = 0.0f;
+	if (Typed.Trauma <= 0.0f)
+	{
+		// At rest the clock restarts, so the same hit always plays the same shake.
+		Typed.Time = 0.0f;
+		return;
+	}
+	Typed.Time += Context.DeltaTime;
+	const float Scale = ScaleParam.IsValid() && Context.Params ? FMath::Clamp(Context.Params->Get(ScaleParam, 1.0f), 0.0f, 10.0f) : 1.0f;
+	const float Amount = FMath::Pow(Typed.Trauma, Exponent) * Scale;
+	Typed.Trauma = FMath::Max(0.0f, Typed.Trauma - DecayPerSecond * Context.DeltaTime);
+	if (Amount <= 0.0f)
+	{
+		return;
+	}
+	// One noise channel per axis, far apart on the noise line so they do not move together.
+	const float Clock = Typed.Time * Frequency;
+	auto Noise = [Clock](float Seed) { return FMath::PerlinNoise1D(Clock + Seed); };
+	const FRotator Shake(MaxAngles.Pitch * Noise(0.5f), MaxAngles.Yaw * Noise(37.5f), MaxAngles.Roll * Noise(71.5f));
+	const FVector Offset(MaxOffset.X * Noise(113.5f), MaxOffset.Y * Noise(151.5f), MaxOffset.Z * Noise(197.5f));
+	Pose.Location += Pose.Rotation.RotateVector(Offset * Amount);
+	Pose.Rotation += Shake * Amount;
+	Pose.Rotation.Normalize();
 }

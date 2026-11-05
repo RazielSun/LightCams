@@ -77,6 +77,26 @@ TEST_CLASS_WITH_FLAGS(FLightCamsWorldSweeperSpec, "LightCams.World.Sweeper",
 		ASSERT_THAT(AreEqual(static_cast<uint64>(1), Sweeper.GetQueryCount()));
 	}
 
+	TEST_METHOD(IgnoreScanIsSharedPerFrameAndRedoneWhenActorsChange)
+	{
+		FActorTestSpawner Spawner;
+		AActor& Wall = AddBlocker(Spawner, 70.0f);
+		FLightCamsWorldSweeper First(&Spawner.GetWorld());
+		FLightCamsWorldSweeper Second(&Spawner.GetWorld());
+		ULightCamsCollisionCache* Cache = Spawner.GetWorld().GetSubsystem<ULightCamsCollisionCache>();
+		ASSERT_THAT(IsNotNull(Cache));
+		FLightCamsSweepHit Hit;
+		const uint64 Before = Cache->GetRebuildCount();
+		First.Sweep(WorldRequest(), Hit);
+		Second.Sweep(WorldRequest(), Hit);
+		ASSERT_THAT(AreEqual(Before + 1, Cache->GetRebuildCount()));
+		// A tagged blocker spawned after the scan, in the same frame, is still seen: the actor count changed.
+		AddBlocker(Spawner, 30.0f, true);
+		ASSERT_THAT(IsTrue(First.Sweep(WorldRequest(), Hit)));
+		ASSERT_THAT(IsTrue(Hit.Actor.Get() == &Wall));
+		ASSERT_THAT(AreEqual(Before + 2, Cache->GetRebuildCount()));
+	}
+
 	TEST_METHOD(IgnoredTargetAndEmptyRayCountOnlySceneSweeps)
 	{
 		FActorTestSpawner Spawner;

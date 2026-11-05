@@ -27,15 +27,16 @@ struct LIGHTCAMS_API FLightCamsAdditive_ViewKick : public FLightCamsAdditive
 	GENERATED_BODY()
 
 	/** Spring natural frequency in radians per second. */
-	UPROPERTY(EditAnywhere) float Frequency = 14.0f;
+	UPROPERTY(EditAnywhere, Category="ViewKick") float Frequency = 14.0f;
 	/** Offset and velocity below this settle to exactly zero. */
-	UPROPERTY(EditAnywhere) float RestThreshold = 0.001f;
+	UPROPERTY(EditAnywhere, Category="ViewKick") float RestThreshold = 0.001f;
 
 	virtual UScriptStruct* GetStateType() const override { return FLightCamsViewKickState::StaticStruct(); }
 	virtual FLightCamsValidationResult Validate() const override;
 	virtual void Reset(void* State) const override;
 	virtual void Apply(const FLightCamsContext& Context, void* State, FLightCamsPose& InOutPose) const override;
-	virtual bool QueueViewKick(void* State, const FRotator& Kick) const override;
+	/** Takes LightCams.Event.ViewKick: Rotation in degrees. */
+	virtual bool HandleEvent(void* State, const FLightCamsEvent& Event) const override;
 };
 
 /** The running punch: its starting amplitude, how long it has played and the amplitude that waits for the next step. */
@@ -58,16 +59,60 @@ struct LIGHTCAMS_API FLightCamsAdditive_FovPunch : public FLightCamsAdditive
 
 	FLightCamsAdditive_FovPunch();
 
-	UPROPERTY(EditAnywhere) float Duration = 0.25f;
+	UPROPERTY(EditAnywhere, Category="FovPunch") float Duration = 0.25f;
 	/** Multiplier over normalized time 0..1; the default falls linearly from 1 to 0. */
-	UPROPERTY(EditAnywhere) FRuntimeFloatCurve Curve;
+	UPROPERTY(EditAnywhere, Category="FovPunch") FRuntimeFloatCurve Curve;
 
 	virtual UScriptStruct* GetStateType() const override { return FLightCamsFovPunchState::StaticStruct(); }
 	virtual FLightCamsValidationResult Validate() const override;
 	virtual void Reset(void* State) const override;
 	virtual void Apply(const FLightCamsContext& Context, void* State, FLightCamsPose& InOutPose) const override;
-	virtual bool QueueFovPunch(void* State, float Degrees) const override;
+	/** Takes LightCams.Event.FovPunch: Amount in degrees. */
+	virtual bool HandleEvent(void* State, const FLightCamsEvent& Event) const override;
 
 	/** Curve multiplier at elapsed time, clamped to the authored duration. */
 	float Sample(float Elapsed) const;
+};
+
+/** Current trauma, the trauma that waits for the next step, and the noise clock. */
+USTRUCT()
+struct LIGHTCAMS_API FLightCamsTraumaState
+{
+	GENERATED_BODY()
+
+	float Trauma = 0.0f;
+	float Pending = 0.0f;
+	float Time = 0.0f;
+};
+
+/**
+ * View-only trauma shake: hits add trauma (clamped to 0..1), it falls by DecayPerSecond, and the view shakes by
+ * smooth noise scaled by trauma^Exponent, so small hits barely move it and big ones do. ScaleParam multiplies it all.
+ */
+USTRUCT(BlueprintType)
+struct LIGHTCAMS_API FLightCamsAdditive_Trauma : public FLightCamsAdditive
+{
+	GENERATED_BODY()
+
+	FLightCamsAdditive_Trauma();
+
+	/** Rotation at full trauma, degrees per axis. */
+	UPROPERTY(EditAnywhere, Category="Trauma") FRotator MaxAngles = FRotator(3.0, 3.0, 2.0);
+	/** Translation at full trauma in view space, centimetres (forward, right, up). */
+	UPROPERTY(EditAnywhere, Category="Trauma") FVector MaxOffset = FVector::ZeroVector;
+	/** Noise speed: how many independent wobbles per second. */
+	UPROPERTY(EditAnywhere, Category="Trauma") float Frequency = 12.0f;
+	/** Trauma lost per second; 1 lets a full hit fade in a second. */
+	UPROPERTY(EditAnywhere, Category="Trauma") float DecayPerSecond = 1.0f;
+	/** Shake amount is trauma raised to this power. */
+	UPROPERTY(EditAnywhere, Category="Trauma") float Exponent = 2.0f;
+	/** Parameter multiplying the shake (clamped to 0..10), unset reads 1. LightCams.Param.ShakeScale by default. */
+	UPROPERTY(EditAnywhere, Category="Trauma") FGameplayTag ScaleParam;
+
+	virtual UScriptStruct* GetStateType() const override { return FLightCamsTraumaState::StaticStruct(); }
+	virtual FLightCamsValidationResult Validate() const override;
+	virtual void Reset(void* State) const override;
+	virtual void Apply(const FLightCamsContext& Context, void* State, FLightCamsPose& InOutPose) const override;
+	/** Takes LightCams.Event.Trauma: Amount, 0..1, negative removes. */
+	virtual bool HandleEvent(void* State, const FLightCamsEvent& Event) const override;
 };

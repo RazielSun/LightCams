@@ -2,41 +2,45 @@
 
 #include "LightCamsStagePivot.h"
 
-#include "Components/CapsuleComponent.h"
-#include "Components/SkeletalMeshComponent.h"
-#include "GameFramework/Character.h"
-#include "GameFramework/Pawn.h"
+#include "Components/SceneComponent.h"
+#include "GameFramework/Actor.h"
 #include "LightCamsLog.h"
+#include "LightCamsTarget.h"
 
 namespace FLightCamsStagePivotPrivate
 {
-	/** Standing eye height above the actor, whatever the current crouch: the capsule drop is added back. */
-	FVector EyePivot(const AActor* Target)
+	/** The described socket source, or the target's component named Name (cached in the state while it stays the same). */
+	const USceneComponent* FindSocketSource(const FLightCamsTargetInfo& Info, const AActor* Target, FName Name, FLightCamsPivotState* State)
 	{
-		if (const ACharacter* Character = Cast<ACharacter>(Target))
+		if (Name.IsNone())
 		{
-			const ACharacter* Default = Character->GetClass()->GetDefaultObject<ACharacter>();
-			const float DefaultHalf = Default->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight();
-			const float ActualHalf = Character->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight();
-			return Character->GetActorLocation() + FVector::UpVector * ((DefaultHalf - ActualHalf) + Default->BaseEyeHeight);
+			return Info.SocketSource.Get();
 		}
-		if (const APawn* Pawn = Cast<APawn>(Target))
+		if (State && State->SocketSource.IsValid() && State->SocketSource->GetOwner() == Target && State->SocketSource->GetFName() == Name)
 		{
-			return Pawn->GetPawnViewLocation();
+			return State->SocketSource.Get();
 		}
-		return Target ? Target->GetActorLocation() : FVector::ZeroVector;
+		const USceneComponent* Found = nullptr;
+		if (Target)
+		{
+			TInlineComponentArray<USceneComponent*> Components(Target);
+			USceneComponent* const* Match = Components.FindByPredicate([Name](const USceneComponent* Component) { return Component->GetFName() == Name; });
+			Found = Match ? *Match : nullptr;
+		}
+		if (State)
+		{
+			State->SocketSource = Found;
+		}
+		return Found;
 	}
 
-	bool TryGetSocketPivot(const AActor* Target, FName Socket, FVector& Out)
+	bool TryGetSocketPivot(const USceneComponent* Source, FName Socket, FVector& Out)
 	{
-		const ACharacter* Character = Cast<ACharacter>(Target);
-		const USkeletalMeshComponent* Mesh = Character ? Character->GetMesh()
-			: (Target ? Target->FindComponentByClass<USkeletalMeshComponent>() : nullptr);
-		if (!Mesh || !Mesh->DoesSocketExist(Socket))
+		if (!Source || !Source->DoesSocketExist(Socket))
 		{
 			return false;
 		}
-		Out = Mesh->GetSocketLocation(Socket);
+		Out = Source->GetSocketLocation(Socket);
 		return true;
 	}
 
@@ -44,17 +48,6 @@ namespace FLightCamsStagePivotPrivate
 	{
 		const float Pitch = FRotator::NormalizeAxis(Context.ControlRotation.Pitch);
 		return FRotator(FMath::Clamp(Pitch, Context.PitchMin, Context.PitchMax), Context.ControlRotation.Yaw, Context.ControlRotation.Roll);
-	}
-
-	float TargetCrouchOffset(const AActor* Target)
-	{
-		const ACharacter* Character = Cast<ACharacter>(Target);
-		if (!Character || !Character->IsCrouched())
-		{
-			return 0.0f;
-		}
-		const ACharacter* Default = Character->GetClass()->GetDefaultObject<ACharacter>();
-		return Default->CrouchedEyeHeight - Default->BaseEyeHeight;
 	}
 }
 
@@ -64,25 +57,46 @@ void FLightCamsStage_Pivot::Evaluate(const FLightCamsContext& Context, void* Sta
 {
 	FLightCamsPivotState* Typed = static_cast<FLightCamsPivotState*>(State);
 	const AActor* Target = Context.Target.Get();
+	FLightCamsTargetInfo Scratch;
+	const FLightCamsTargetInfo& Info = LightCamsTarget::Get(Context, Scratch);
 	FVector Pivot = FVector::ZeroVector;
 	bool bHaveSocket = false;
 	if (!SocketName.IsNone())
 	{
-		bHaveSocket = TryGetSocketPivot(Target, SocketName, Pivot);
+		const USceneComponent* Source = FindSocketSource(Info, Target, SocketComponent, Typed);
+		bHaveSocket = TryGetSocketPivot(Source, SocketName, Pivot);
 		if (!bHaveSocket && Typed && !Typed->bWarnedSocket)
 		{
 			Typed->bWarnedSocket = true;
-			UE_LOG(LogLightCams, Warning, TEXT("Pivot socket %s is missing on %s; using the eye pivot."),
-				*SocketName.ToString(), *GetNameSafe(Target));
+			UE_LOG(LogLightCams, Warning, TEXT("Pivot socket %s is missing on %s (component %s); using the eye pivot."),
+				*SocketName.ToString(), *GetNameSafe(Target), Source ? *Source->GetName() : *SocketComponent.ToString());
 		}
 	}
 	if (!bHaveSocket)
 	{
-		Pivot = EyePivot(Target);
+		Pivot = Info.EyePivot;
 	}
 	Pose.Pivot = Pivot;
 	Pose.Location = Pivot;
-	Pose.Rotation = ClampedRotation(Context);
+	switch (RotationSource)
+	{
+	case ELightCamsRotationSource::Fixed:
+		Pose.Rotation = FixedRotation;
+		break;
+	case ELightCamsRotationSource::ActorYaw:
+		Pose.Rotation = FRotator(FixedRotation.Pitch, Info.Rotation.Yaw + FixedRotation.Yaw, FixedRotation.Roll);
+		break;
+	default:
+		Pose.Rotation = ClampedRotation(Context);
+		break;
+	}
+}
+
+FLightCamsValidationResult FLightCamsStage_Pivot::Validate() const
+{
+	return !FixedRotation.ContainsNaN() && FMath::Abs(FixedRotation.Pitch) <= 90.0
+		? FLightCamsValidationResult::Valid()
+		: FLightCamsValidationResult::Invalid(TEXT("Pivot fixed rotation is invalid"));
 }
 
 FLightCamsValidationResult FLightCamsStage_CrouchOffset::Validate() const
@@ -102,7 +116,8 @@ void FLightCamsStage_CrouchOffset::Evaluate(const FLightCamsContext& Context, vo
 	FLightCamsCrouchState& Crouch = *static_cast<FLightCamsCrouchState*>(State);
 	if (Context.DeltaTime > 0.0f)
 	{
-		const float NewTarget = TargetCrouchOffset(Context.Target.Get());
+		FLightCamsTargetInfo Scratch;
+		const float NewTarget = LightCamsTarget::Get(Context, Scratch).CrouchOffset;
 		if (NewTarget != Crouch.TargetOffset)
 		{
 			Crouch.InitialOffset = Crouch.CurrentOffset;
@@ -123,17 +138,29 @@ void FLightCamsStage_CrouchOffset::Evaluate(const FLightCamsContext& Context, vo
 	Pose.Location.Z += Crouch.CurrentOffset;
 }
 
-FLightCamsValidationResult FLightCamsStage_Lens::Validate() const
+FLightCamsStage_Lens::FLightCamsStage_Lens()
+	: ZoomParam(TAG_LightCams_Param_Zoom)
 {
-	return FMath::IsFinite(FOV) && FOV > 0.0f && FOV < 180.0f
-		? FLightCamsValidationResult::Valid()
-		: FLightCamsValidationResult::Invalid(TEXT("Lens FOV is invalid"));
 }
 
-void FLightCamsStage_Lens::Evaluate(const FLightCamsContext&, void*, FLightCamsPose& Pose) const
+FLightCamsValidationResult FLightCamsStage_Lens::Validate() const
 {
+	return FMath::IsFinite(FOV) && FOV > 0.0f && FOV < 180.0f && FMath::IsFinite(OrthoWidth) && OrthoWidth >= 0.0f
+		&& FMath::IsFinite(ZoomRange.X) && FMath::IsFinite(ZoomRange.Y) && ZoomRange.X > 0.0f && ZoomRange.X <= ZoomRange.Y
+		? FLightCamsValidationResult::Valid()
+		: FLightCamsValidationResult::Invalid(TEXT("Lens FOV, ortho width or zoom range is invalid"));
+}
+
+void FLightCamsStage_Lens::Evaluate(const FLightCamsContext& Context, void*, FLightCamsPose& Pose) const
+{
+	const float Zoom = ZoomParam.IsValid() && Context.Params
+		? FMath::Clamp(Context.Params->Get(ZoomParam, 1.0f), ZoomRange.X, ZoomRange.Y) : 1.0f;
 	if (FMath::IsFinite(FOV) && FOV > 0.0f && FOV < 180.0f)
 	{
-		Pose.FOV = FOV;
+		Pose.FOV = FMath::Clamp(FOV * Zoom, 1.0f, 179.0f);
+	}
+	if (FMath::IsFinite(OrthoWidth) && OrthoWidth > 0.0f)
+	{
+		Pose.OrthoWidth = OrthoWidth * Zoom;
 	}
 }

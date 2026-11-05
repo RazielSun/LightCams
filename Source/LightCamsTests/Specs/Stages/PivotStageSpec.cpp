@@ -5,6 +5,7 @@
 #include "CQTest.h"
 #include "LightCamsStagePivot.h"
 #include "Support/LightCamsStageFixture.h"
+#include "Support/LightCamsTestTypes.h"
 
 namespace FLightCamsPivotStageSpecPrivate
 {
@@ -14,6 +15,16 @@ namespace FLightCamsPivotStageSpecPrivate
 	float ExpectedFraction(int32 Frames, float Multiplier)
 	{
 		return FMath::Min(1.0f, Frames * Step * Multiplier);
+	}
+
+	ULightCamsTestSocketComponent* AddSocket(ACharacter& Character, const TCHAR* Name, const FVector& Tip)
+	{
+		ULightCamsTestSocketComponent* Component = NewObject<ULightCamsTestSocketComponent>(&Character, Name);
+		Component->TipOffset = Tip;
+		Component->SetupAttachment(Character.GetRootComponent());
+		Character.AddInstanceComponent(Component);
+		Component->RegisterComponent();
+		return Component;
 	}
 }
 
@@ -81,6 +92,26 @@ TEST_CLASS_WITH_FLAGS(FLightCamsPivotStageSpec, "LightCams.Stages.Pivot",
 		ASSERT_THAT(IsFalse(Second.bWarnedSocket));
 		Stage.Evaluate(Fixture.Context, &Second, Pose);
 		Stage.Evaluate(Fixture.Context, &Second, Pose);
+	}
+
+	TEST_METHOD(SocketComponentPicksWhichComponentsSocketIsUsed)
+	{
+		LightCamsTest::FStageFixture Fixture;
+		// The First Person template: the same socket name on the body and on the arms mesh the camera hangs on.
+		ULightCamsTestSocketComponent* Body = AddSocket(Fixture.Character, TEXT("Body"), FVector(0.0, 0.0, 60.0));
+		ULightCamsTestSocketComponent* Arms = AddSocket(Fixture.Character, TEXT("First Person Mesh"), FVector(20.0, 0.0, 70.0));
+		FLightCamsStage_Pivot Stage;
+		Stage.SocketName = ULightCamsTestSocketComponent::Tip;
+		Stage.SocketComponent = TEXT("First Person Mesh");
+		FLightCamsPivotState State;
+		FLightCamsPose Pose;
+		Stage.Evaluate(Fixture.Context, &State, Pose);
+		ASSERT_THAT(IsTrue(Pose.Pivot.Equals(Arms->GetSocketLocation(ULightCamsTestSocketComponent::Tip), 0.01)));
+		ASSERT_THAT(IsTrue(State.SocketSource.Get() == Arms));
+		Stage.SocketComponent = TEXT("Body");
+		Stage.Evaluate(Fixture.Context, &State, Pose);
+		ASSERT_THAT(IsTrue(Pose.Pivot.Equals(Body->GetSocketLocation(ULightCamsTestSocketComponent::Tip), 0.01)));
+		ASSERT_THAT(IsFalse(State.bWarnedSocket));
 	}
 
 	TEST_METHOD(CrouchEnterAndExitFollowTheAcceptedLinearBlend)

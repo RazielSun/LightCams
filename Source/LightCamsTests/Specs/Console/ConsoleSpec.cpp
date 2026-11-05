@@ -5,6 +5,7 @@
 
 #include "CQTest.h"
 #include "Components/ActorTestSpawner.h"
+#include "GameFramework/Pawn.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/OutputDeviceNull.h"
 #include "Support/LightCamsTestHelpers.h"
@@ -67,6 +68,27 @@ TEST_CLASS_WITH_FLAGS(FLightCamsConsoleSpec, "LightCams.Console",
 		ASSERT_THAT(AreEqual(Default, First->GetTopMode()));
 		First->FinishPlay();
 		ASSERT_THAT(IsTrue(Run(TEXT("lightcams.Dump"), FirstSpawner.GetWorld())));
+		Second->FinishPlay();
+	}
+
+	TEST_METHOD(ParamIsWorldScopedAndRejectsUnknownTags)
+	{
+		FActorTestSpawner FirstSpawner;
+		FActorTestSpawner SecondSpawner;
+		ULightCamsTestComponent* First = Component(FirstSpawner, LightCamsTest::MakeRig(LightCamsTest::MakeMode(0.0f)));
+		ULightCamsTestComponent* Second = Component(SecondSpawner, LightCamsTest::MakeRig(LightCamsTest::MakeMode(0.0f)));
+		ASSERT_THAT(IsTrue(Run(TEXT("lightcams.Param LightCams.Param.Shoulder -1"), FirstSpawner.GetWorld())));
+		ASSERT_THAT(IsTrue(Run(TEXT("lightcams.Param No.Such.Tag 2"), FirstSpawner.GetWorld())));
+		ASSERT_THAT(IsTrue(Run(TEXT("lightcams.ViewKick 2 1"), FirstSpawner.GetWorld())));
+		ASSERT_THAT(IsTrue(Run(TEXT("lightcams.FovPunch 3"), FirstSpawner.GetWorld())));
+		ASSERT_THAT(IsTrue(Run(TEXT("lightcams.Trauma 0.5"), FirstSpawner.GetWorld())));
+		FLightCamsSnapshot Snapshot;
+		First->GetSnapshot(Snapshot);
+		ASSERT_THAT(AreEqual(1, Snapshot.Params.Num()));
+		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(-1.0f, Snapshot.Params[0].Value)));
+		Second->GetSnapshot(Snapshot);
+		ASSERT_THAT(AreEqual(0, Snapshot.Params.Num()));
+		First->FinishPlay();
 		Second->FinishPlay();
 	}
 };

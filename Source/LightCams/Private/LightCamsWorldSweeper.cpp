@@ -3,13 +3,40 @@
 #include "LightCamsWorldSweeper.h"
 #include "LightCamsDiagnostics.h"
 
+#include "DrawDebugHelpers.h"
+#include "Engine/HitResult.h"
+#include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
 #include "WorldCollision.h"
 
-namespace LightCamsWorldSweeperPrivate
+const FName ULightCamsCollisionCache::IgnoreTag(TEXT("IgnoreCameraCollision"));
+
+const TArray<const AActor*>& ULightCamsCollisionCache::GetIgnoredActors()
 {
-	const FName IgnoreCameraCollision(TEXT("IgnoreCameraCollision"));
+	UWorld* World = GetWorld();
+	const int32 ActorCount = World ? World->GetActorCount() : 0;
+	if (BuiltFrame != GFrameCounter || BuiltActorCount != ActorCount)
+	{
+		BuiltFrame = GFrameCounter;
+		BuiltActorCount = ActorCount;
+		++RebuildCount;
+		Ignored.Reset();
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			if (It->ActorHasTag(IgnoreTag)) { Ignored.Add(*It); }
+		}
+	}
+	return Ignored;
+}
+
+FLightCamsWorldSweeper::FLightCamsWorldSweeper(UWorld* InWorld) : World(InWorld) {}
+
+FLightCamsWorldSweeper::~FLightCamsWorldSweeper() = default;
+
+void FLightCamsWorldSweeper::SetWorld(UWorld* InWorld)
+{
+	World = InWorld;
 }
 
 bool FLightCamsWorldSweeper::Sweep(const FLightCamsSweepRequest& Request, FLightCamsSweepHit& OutHit)
@@ -24,12 +51,9 @@ bool FLightCamsWorldSweeper::Sweep(const FLightCamsSweepRequest& Request, FLight
 
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(LightCamsCameraSweep), false);
 	if (AActor* Target = Request.IgnoredTarget.Get()) { Params.AddIgnoredActor(Target); }
-	for (TActorIterator<AActor> It(QueryWorld); It; ++It)
+	if (ULightCamsCollisionCache* Cache = QueryWorld->GetSubsystem<ULightCamsCollisionCache>())
 	{
-		if (It->ActorHasTag(LightCamsWorldSweeperPrivate::IgnoreCameraCollision))
-		{
-			Params.AddIgnoredActor(*It);
-		}
+		Params.AddIgnoredActors(Cache->GetIgnoredActors());
 	}
 	FCollisionResponseParams Response;
 	Response.CollisionResponse.SetResponse(ECC_Pawn, ECR_Overlap);
@@ -44,7 +68,7 @@ bool FLightCamsWorldSweeper::Sweep(const FLightCamsSweepRequest& Request, FLight
 	{
 		AActor* Actor = Hit.GetActor();
 		if (!Hit.bBlockingHit || !Actor || Actor->IsA<APawn>()
-			|| Actor->ActorHasTag(LightCamsWorldSweeperPrivate::IgnoreCameraCollision))
+			|| Actor->ActorHasTag(ULightCamsCollisionCache::IgnoreTag))
 		{
 			continue;
 		}
@@ -57,5 +81,15 @@ bool FLightCamsWorldSweeper::Sweep(const FLightCamsSweepRequest& Request, FLight
 			OutHit.Actor = Actor;
 		}
 	}
-	return NearestTime != TNumericLimits<float>::Max();
+	const bool bHit = NearestTime != TNumericLimits<float>::Max();
+#if ENABLE_DRAW_DEBUG
+	if (LightCamsDiagnostics::IsDrawEnabled())
+	{
+		// Green for a free ray, red up to the blocking hit; the sphere is the swept radius at the end.
+		const FVector End = bHit ? OutHit.Location : Request.End;
+		DrawDebugLine(QueryWorld, Request.Start, End, bHit ? FColor::Red : FColor::Green, false, -1.0f, 0, 0.5f);
+		DrawDebugSphere(QueryWorld, End, FMath::Max(Request.Radius, 1.0f), 8, bHit ? FColor::Red : FColor::Green, false, -1.0f);
+	}
+#endif
+	return bHit;
 }

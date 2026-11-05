@@ -13,14 +13,16 @@ struct LIGHTCAMS_API FLightCamsStage_OrbitByPitch : public FLightCamsStage
 	GENERATED_BODY()
 
 	/** Arm components in pivot-rotation space, evaluated at the pose pitch in degrees (positive looks up). */
-	UPROPERTY(EditAnywhere) FRuntimeFloatCurve OffsetX;
-	UPROPERTY(EditAnywhere) FRuntimeFloatCurve OffsetY;
-	UPROPERTY(EditAnywhere) FRuntimeFloatCurve OffsetZ;
+	UPROPERTY(EditAnywhere, Category="Orbit") FRuntimeFloatCurve OffsetX;
+	UPROPERTY(EditAnywhere, Category="Orbit") FRuntimeFloatCurve OffsetY;
+	UPROPERTY(EditAnywhere, Category="Orbit") FRuntimeFloatCurve OffsetZ;
 
 	/** Subtracts the target class default BaseEyeHeight from the arm endpoint only; the pivot stays put. */
-	UPROPERTY(EditAnywhere) bool bOffsetArmFromCapsuleCenter = true;
+	UPROPERTY(EditAnywhere, Category="Orbit") bool bOffsetArmFromCapsuleCenter = true;
 
 	virtual FLightCamsValidationResult Validate() const override;
+	virtual int32 GetMaxCount() const override { return 1; }
+	virtual ELightCamsStagePhase GetPhase() const override { return ELightCamsStagePhase::Arm; }
 	virtual void Evaluate(const FLightCamsContext& Context, void* State, FLightCamsPose& InOutPose) const override;
 };
 
@@ -30,8 +32,10 @@ struct LIGHTCAMS_API FLightCamsStage_Shoulder : public FLightCamsStage
 {
 	GENERATED_BODY()
 
-	UPROPERTY(EditAnywhere) float Offset = 0.0f;
+	UPROPERTY(EditAnywhere, Category="Shoulder") float Offset = 0.0f;
 
 	virtual FLightCamsValidationResult Validate() const override;
+	virtual int32 GetMaxCount() const override { return 1; }
+	virtual ELightCamsStagePhase GetPhase() const override { return ELightCamsStagePhase::Arm; }
 	virtual void Evaluate(const FLightCamsContext& Context, void* State, FLightCamsPose& InOutPose) const override;
 };

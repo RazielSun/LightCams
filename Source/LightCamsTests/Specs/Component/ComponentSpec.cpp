@@ -6,6 +6,7 @@
 #include "Components/ActorTestSpawner.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "LightCamsPresets.h"
 #include "Support/LightCamsTestHelpers.h"
 
 namespace FLightCamsComponentSpecPrivate
@@ -93,6 +94,93 @@ TEST_CLASS_WITH_FLAGS(FLightCamsComponentSpec, "LightCams.Component",
 		ASSERT_THAT(AreEqual(1, Snapshot.Params.Num()));
 		Fixture.Evaluate();
 		ASSERT_THAT(IsTrue(Fixture.Component.GetTopMode() == A));
+	}
+
+	TEST_METHOD(OrthographicLensReachesTheViewAndTargetCanBeAnotherActor)
+	{
+		FFixture Fixture;
+		ULightCamsModeAsset* Overhead = NewObject<ULightCamsModeAsset>();
+		FLightCamsOverheadPreset Preset;
+		Preset.Rotation = FRotator(-90.0, 0.0, 0.0);
+		Preset.Distance = 1000.0f;
+		Preset.OrthoWidth = 1200.0f;
+		Preset.bArmFromCapsuleCenter = false;
+		LightCamsPresets::Overhead(*Overhead, Preset);
+		Fixture.Component.SetRig(LightCamsTest::MakeRig(Overhead));
+		FMinimalViewInfo View = Fixture.Evaluate();
+		ASSERT_THAT(IsTrue(View.ProjectionMode == ECameraProjectionMode::Orthographic));
+		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(View.OrthoWidth, 1200.0f)));
+
+		AActor& Other = Fixture.Spawner.SpawnActor<AActor>();
+		USceneComponent* Root = NewObject<USceneComponent>(&Other);
+		Other.SetRootComponent(Root);
+		Root->RegisterComponent();
+		Other.SetActorLocation(FVector(5000.0, 0.0, 0.0));
+		Fixture.Component.SetTarget(&Other);
+		ASSERT_THAT(IsTrue(Fixture.Component.GetTarget() == &Other));
+		View = Fixture.Evaluate();
+		ASSERT_THAT(IsTrue(View.Location.Equals(FVector(5000.0, 0.0, 1000.0), 0.5)));
+		Fixture.Component.SetTarget(nullptr);
+		ASSERT_THAT(IsTrue(Fixture.Component.GetTarget() == &Fixture.Pawn));
+	}
+
+	TEST_METHOD(IsModeActiveMatchesTheTopModeTagHierarchically)
+	{
+		FFixture Fixture;
+		ULightCamsModeAsset* Mode = LightCamsTest::MakeMode(10.0f);
+		Fixture.Component.SetRig(LightCamsTest::MakeRig(Mode));
+		Fixture.Evaluate();
+		const FGameplayTag Parent = FGameplayTag::RequestGameplayTag(TEXT("LightCams.Param"));
+		ASSERT_THAT(IsTrue(Fixture.Component.IsModeActive(TAG_LightCams_Param_Shoulder, true)));
+		ASSERT_THAT(IsTrue(Fixture.Component.IsModeActive(Parent)));
+		ASSERT_THAT(IsFalse(Fixture.Component.IsModeActive(Parent, true)));
+		ASSERT_THAT(IsFalse(Fixture.Component.IsModeActive(TAG_LightCams_Param_AimAlpha)));
+	}
+
+	TEST_METHOD(ModeWeightByTagRisesThroughTheBlend)
+	{
+		FFixture Fixture;
+		ULightCamsModeAsset* Base = LightCamsTest::MakeMode(0.0f);
+		ULightCamsModeAsset* Aim = LightCamsTest::MakeMode(10.0f, 1.0f);
+		Aim->ModeTag = TAG_LightCams_Param_AimAlpha;
+		Aim->MarkModified();
+		Fixture.Component.SetRig(LightCamsTest::MakeRig(Base));
+		Fixture.Evaluate(0.1f);
+		ASSERT_THAT(IsTrue(FMath::IsNearlyZero(Fixture.Component.GetModeWeight(TAG_LightCams_Param_AimAlpha))));
+		Fixture.Component.RequestMode(NewObject<ULightCamsTestObject>(&Fixture.Pawn), Aim, 1);
+		for (int32 Frame = 0; Frame < 4; ++Frame) { Fixture.Evaluate(0.1f); }
+		ASSERT_THAT(IsTrue(Fixture.Component.IsModeActive(TAG_LightCams_Param_AimAlpha)));
+		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(Fixture.Component.GetModeWeight(TAG_LightCams_Param_AimAlpha), 0.4f, 0.001f)));
+		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(Fixture.Component.GetModeWeight(TAG_LightCams_Param_Shoulder), 0.6f, 0.001f)));
+	}
+
+	TEST_METHOD(SnapshotListsRequestsInWinningOrder)
+	{
+		FFixture Fixture;
+		ULightCamsModeAsset* Mode = LightCamsTest::MakeMode(10.0f);
+		UObject* Low = NewObject<ULightCamsTestObject>(&Fixture.Pawn, TEXT("Low"));
+		UObject* High = NewObject<ULightCamsTestObject>(&Fixture.Pawn, TEXT("High"));
+		UObject* Newer = NewObject<ULightCamsTestObject>(&Fixture.Pawn, TEXT("Newer"));
+		Fixture.Component.RequestMode(Low, Mode, 1);
+		Fixture.Component.RequestMode(High, Mode, 7);
+		Fixture.Component.RequestMode(Newer, Mode, 1);
+		FLightCamsSnapshot Snapshot;
+		Fixture.Component.GetSnapshot(Snapshot);
+		ASSERT_THAT(AreEqual(3, Snapshot.Requests.Num()));
+		ASSERT_THAT(IsTrue(Snapshot.Requests[0].Requester == TEXT("High") && Snapshot.Requests[0].Priority == 7));
+		ASSERT_THAT(IsTrue(Snapshot.Requests[1].Requester == TEXT("Newer")));
+		ASSERT_THAT(IsTrue(Snapshot.Requests[2].Requester == TEXT("Low")));
+	}
+
+	TEST_METHOD(SetRigAsyncAppliesALoadedRigAtOnceAndNullClears)
+	{
+		FFixture Fixture;
+		ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(LightCamsTest::MakeMode(10.0f));
+		Fixture.Component.SetRigAsync(TSoftObjectPtr<ULightCamsRigAsset>(Rig));
+		ASSERT_THAT(IsFalse(Fixture.Component.IsRigLoading()));
+		ASSERT_THAT(IsTrue(Fixture.Component.GetRig() == Rig));
+		Fixture.Component.SetRigAsync(TSoftObjectPtr<ULightCamsRigAsset>());
+		ASSERT_THAT(IsTrue(Fixture.Component.GetRig() != Rig && Fixture.Component.GetRig() != nullptr));
 	}
 
 	TEST_METHOD(EndPlayIsIdempotentAndLeavesEmptyObservableState)

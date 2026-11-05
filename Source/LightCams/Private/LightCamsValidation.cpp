@@ -4,6 +4,8 @@
 
 #include "Curves/CurveFloat.h"
 #include "LightCamsAdditives.h"
+#include "LightCamsStageDrive.h"
+#include "LightCamsStageLookAt.h"
 #include "LightCamsRuntimePrivate.h"
 #include "LightCamsSolverCollision.h"
 #include "LightCamsStageOrbit.h"
@@ -31,69 +33,61 @@ FLightCamsValidationResult LightCamsValidateCurve(const FRuntimeFloatCurve& Curv
 namespace LightCamsRuntimePrivate
 {
 
-	FLightCamsValidationResult ValidateSolvers(const TArray<TInstancedStruct<FLightCamsSolver>>& Solvers)
+	/** The first config type that occurs more often than its GetMaxCount allows; null when none does. */
+	template <typename T>
+	const UScriptStruct* FindOverLimit(const TArray<TInstancedStruct<T>>& Configs)
 	{
-		int32 CollisionSolvers = 0;
-		for (const TInstancedStruct<FLightCamsSolver>& Solver : Solvers)
+		for (int32 Index = 0; Index < Configs.Num(); ++Index)
 		{
-			if (!Solver.IsValid())
-			{
-				return FLightCamsValidationResult::Invalid(TEXT("Rig has an empty solver"));
-			}
-			const FLightCamsValidationResult Result = Solver.Get().Validate();
-			if (!Result.bValid)
-			{
-				return Result;
-			}
-			CollisionSolvers += Solver.GetPtr<FLightCamsSolver_Collision>() ? 1 : 0;
+			const int32 Max = Configs[Index].IsValid() ? Configs[Index].Get().GetMaxCount() : 0;
+			if (Max <= 0) continue;
+			const UScriptStruct* Type = Configs[Index].GetScriptStruct();
+			int32 Count = 0;
+			for (const TInstancedStruct<T>& Other : Configs) { Count += Other.GetScriptStruct() == Type ? 1 : 0; }
+			if (Count > Max) return Type;
 		}
-		return CollisionSolvers > 1
-			? FLightCamsValidationResult::Invalid(TEXT("Rig has more than one collision solver"))
-			: FLightCamsValidationResult::Valid();
+		return nullptr;
 	}
 
-	FLightCamsValidationResult ValidateAdditives(const TArray<TInstancedStruct<FLightCamsAdditive>>& Additives)
+	/** Empty, bare base (what a struct sliced on its way in leaves) or invalid configs, then the per-rig limits. */
+	template <typename T>
+	FLightCamsValidationResult ValidateRigNodes(const TArray<TInstancedStruct<T>>& Configs, const TCHAR* Kind)
 	{
-		for (const TInstancedStruct<FLightCamsAdditive>& Additive : Additives)
+		for (const TInstancedStruct<T>& Config : Configs)
 		{
-			if (!Additive.IsValid())
+			if (!Config.IsValid())
 			{
-				return FLightCamsValidationResult::Invalid(TEXT("Rig has an empty additive"));
+				return FLightCamsValidationResult::Invalid(FString::Printf(TEXT("Rig has an empty %s"), Kind));
 			}
-			const FLightCamsValidationResult Result = Additive.Get().Validate();
+			if (Config.GetScriptStruct() == T::StaticStruct())
+			{
+				return FLightCamsValidationResult::Invalid(FString::Printf(TEXT("Rig has a %s of the bare base type"), Kind));
+			}
+			const FLightCamsValidationResult Result = Config.Get().Validate();
 			if (!Result.bValid)
 			{
 				return Result;
 			}
+		}
+		if (const UScriptStruct* Over = FindOverLimit(Configs))
+		{
+			return FLightCamsValidationResult::Invalid(FString::Printf(TEXT("Rig has too many %s %ss"), *Over->GetName(), Kind));
 		}
 		return FLightCamsValidationResult::Valid();
 	}
 
-	template <typename T>
-	int32 CountStages(const TArray<TInstancedStruct<FLightCamsStage>>& Stages)
-	{
-		int32 Count = 0;
-		for (const TInstancedStruct<FLightCamsStage>& Stage : Stages)
-		{
-			Count += Stage.GetPtr<T>() ? 1 : 0;
-		}
-		return Count;
-	}
-
-	/** Pivot and Lens are required in an authored mode; every shipped stage is a singleton. */
+	/** Pivot and Lens are required in an authored mode; no stage type above its GetMaxCount. */
 	FLightCamsValidationResult ValidateShippedStages(const TArray<TInstancedStruct<FLightCamsStage>>& Stages)
 	{
-		const int32 Pivot = CountStages<FLightCamsStage_Pivot>(Stages);
-		const int32 Lens = CountStages<FLightCamsStage_Lens>(Stages);
-		if (Pivot == 0 || Lens == 0)
+		const bool bPivot = Stages.ContainsByPredicate([](const TInstancedStruct<FLightCamsStage>& Stage) { return Stage.GetPtr<FLightCamsStage_Pivot>() != nullptr; });
+		const bool bLens = Stages.ContainsByPredicate([](const TInstancedStruct<FLightCamsStage>& Stage) { return Stage.GetPtr<FLightCamsStage_Lens>() != nullptr; });
+		if (!bPivot || !bLens)
 		{
 			return FLightCamsValidationResult::Invalid(TEXT("Mode needs a Pivot stage and a Lens stage"));
 		}
-		if (Pivot > 1 || Lens > 1 || CountStages<FLightCamsStage_CrouchOffset>(Stages) > 1
-			|| CountStages<FLightCamsStage_OrbitByPitch>(Stages) > 1 || CountStages<FLightCamsStage_Shoulder>(Stages) > 1
-			|| CountStages<FLightCamsStage_PivotDamping>(Stages) > 1)
+		if (const UScriptStruct* Over = FindOverLimit(Stages))
 		{
-			return FLightCamsValidationResult::Invalid(TEXT("Mode has a duplicate singleton stage"));
+			return FLightCamsValidationResult::Invalid(FString::Printf(TEXT("Mode has a duplicate singleton stage (%s)"), *Over->GetName()));
 		}
 		return FLightCamsValidationResult::Valid();
 	}
@@ -103,8 +97,8 @@ namespace LightCamsRuntimePrivate
 		for (int32 Index = 0; Index < Transitions.Num(); ++Index)
 		{
 			const FLightCamsTransition& Transition = Transitions[Index];
-			if (!Transition.To || !Transition.To->ValidateRuntime().bValid
-				|| (Transition.From && !Transition.From->ValidateRuntime().bValid)
+			if (!Transition.To || !Transition.To->IsRuntimeValid()
+				|| (Transition.From && !Transition.From->IsRuntimeValid())
 				|| !FMath::IsFinite(Transition.BlendTime) || Transition.BlendTime < 0.0f
 				|| !FMath::IsFinite(Transition.BlendExponent))
 			{
@@ -123,18 +117,103 @@ namespace LightCamsRuntimePrivate
 	}
 }
 
+namespace LightCamsValidationCache
+{
+	/** Starts at 1 so a zero-initialized cache is always stale. */
+	static uint32 Generation = 1;
+}
+
+void LightCamsInvalidateValidation()
+{
+	++LightCamsValidationCache::Generation;
+	if (LightCamsValidationCache::Generation == 0) { LightCamsValidationCache::Generation = 1; }
+}
+
+uint32 LightCamsValidationGeneration()
+{
+	return LightCamsValidationCache::Generation;
+}
+
+bool ULightCamsModeAsset::IsRuntimeValid() const
+{
+	if (ValidatedGeneration != LightCamsValidationCache::Generation)
+	{
+		bValidatedResult = ValidateRuntime().bValid;
+		ValidatedGeneration = LightCamsValidationCache::Generation;
+	}
+	return bValidatedResult;
+}
+
+bool ULightCamsRigAsset::IsRuntimeValid() const
+{
+	if (ValidatedGeneration != LightCamsValidationCache::Generation)
+	{
+		bValidatedResult = ValidateRuntime().bValid;
+		ValidatedGeneration = LightCamsValidationCache::Generation;
+	}
+	return bValidatedResult;
+}
+
+void ULightCamsModeAsset::PostLoad()
+{
+	Super::PostLoad();
+	LightCamsInvalidateValidation();
+}
+
+void ULightCamsRigAsset::PostLoad()
+{
+	Super::PostLoad();
+	LightCamsInvalidateValidation();
+}
+
+void ULightCamsModeAsset::MarkModified()
+{
+	LightCamsInvalidateValidation();
+}
+
+void ULightCamsRigAsset::MarkModified()
+{
+	LightCamsInvalidateValidation();
+}
+
+#if WITH_EDITOR
+void ULightCamsModeAsset::PostEditChangeProperty(FPropertyChangedEvent& Event)
+{
+	Super::PostEditChangeProperty(Event);
+	LightCamsInvalidateValidation();
+}
+
+void ULightCamsModeAsset::PostEditUndo()
+{
+	Super::PostEditUndo();
+	LightCamsInvalidateValidation();
+}
+
+void ULightCamsRigAsset::PostEditChangeProperty(FPropertyChangedEvent& Event)
+{
+	Super::PostEditChangeProperty(Event);
+	LightCamsInvalidateValidation();
+}
+
+void ULightCamsRigAsset::PostEditUndo()
+{
+	Super::PostEditUndo();
+	LightCamsInvalidateValidation();
+}
+#endif
+
 FLightCamsValidationResult ULightCamsModeAsset::ValidateRuntime() const
 {
-	if (!ModeTag.IsValid())
-	{
-		return FLightCamsValidationResult::Invalid(TEXT("Mode tag is invalid"));
-	}
 	if (Stages.IsEmpty())
 	{
 		return FLightCamsValidationResult::Invalid(TEXT("Mode has no stages"));
 	}
 	if (!FMath::IsFinite(BlendIn) || BlendIn < 0.0f || !FMath::IsFinite(BlendExponent) || !FMath::IsFinite(PitchMin)
-		|| !FMath::IsFinite(PitchMax) || PitchMin > PitchMax || PitchMin < -90.0f || PitchMax > 90.0f)
+		|| !FMath::IsFinite(PitchMax) || PitchMin > PitchMax || PitchMin < -90.0f || PitchMax > 90.0f
+		|| !FMath::IsFinite(MinActiveTime) || MinActiveTime < 0.0f
+		|| !FMath::IsFinite(Recenter.Delay) || Recenter.Delay < 0.0f || !FMath::IsFinite(Recenter.YawSpeed) || Recenter.YawSpeed < 0.0f
+		|| !FMath::IsFinite(Recenter.MinSpeed) || Recenter.MinSpeed < 0.0f || !FMath::IsFinite(Recenter.RestPitch)
+		|| FMath::Abs(Recenter.RestPitch) > 89.0f || !FMath::IsFinite(Recenter.PitchSpeed) || Recenter.PitchSpeed < 0.0f)
 	{
 		return FLightCamsValidationResult::Invalid(TEXT("Mode scalar is invalid"));
 	}
@@ -143,6 +222,10 @@ FLightCamsValidationResult ULightCamsModeAsset::ValidateRuntime() const
 		if (!Stages[Index].IsValid())
 		{
 			return FLightCamsValidationResult::Invalid(TEXT("Mode has an empty stage"));
+		}
+		if (Stages[Index].GetScriptStruct() == FLightCamsStage::StaticStruct())
+		{
+			return FLightCamsValidationResult::Invalid(TEXT("Mode has a stage of the bare base type"));
 		}
 		const FLightCamsStage& Stage = Stages[Index].Get();
 		const FLightCamsValidationResult StageResult = Stage.Validate();
@@ -174,7 +257,7 @@ FLightCamsValidationResult ULightCamsModeAsset::ValidateRuntime() const
 
 FLightCamsValidationResult ULightCamsRigAsset::ValidateRuntime() const
 {
-	if (!DefaultMode || !DefaultMode->ValidateRuntime().bValid)
+	if (!DefaultMode || !DefaultMode->IsRuntimeValid())
 	{
 		return FLightCamsValidationResult::Invalid(TEXT("Rig default mode is invalid"));
 	}
@@ -182,12 +265,16 @@ FLightCamsValidationResult ULightCamsRigAsset::ValidateRuntime() const
 	{
 		return FLightCamsValidationResult::Invalid(TEXT("Rig pitch speed is invalid"));
 	}
-	const FLightCamsValidationResult SolverValidation = LightCamsRuntimePrivate::ValidateSolvers(Solvers);
+	const FLightCamsValidationResult SolverValidation = LightCamsRuntimePrivate::ValidateRigNodes(Solvers, TEXT("solver"));
 	if (!SolverValidation.bValid)
 	{
 		return SolverValidation;
 	}
-	const FLightCamsValidationResult AdditiveValidation = LightCamsRuntimePrivate::ValidateAdditives(Additives);
+	if (!FMath::IsFinite(BlendAimDistance) || BlendAimDistance <= 0.0f)
+	{
+		return FLightCamsValidationResult::Invalid(TEXT("Rig blend aim distance is invalid"));
+	}
+	const FLightCamsValidationResult AdditiveValidation = LightCamsRuntimePrivate::ValidateRigNodes(Additives, TEXT("additive"));
 	if (!AdditiveValidation.bValid)
 	{
 		return AdditiveValidation;
@@ -216,6 +303,30 @@ FLightCamsValidationResult ULightCamsModeAsset::ValidateAuthoring() const
 	return Runtime.bValid ? LightCamsRuntimePrivate::ValidateShippedStages(Stages) : Runtime;
 }
 
+void ULightCamsModeAsset::GetAuthoringWarnings(TArray<FString>& Out) const
+{
+	Out.Reset();
+	const UEnum* Phases = StaticEnum<ELightCamsStagePhase>();
+	// The latest phase so far and the stage that set it; a stage of an earlier phase after it is out of place.
+	ELightCamsStagePhase Latest = ELightCamsStagePhase::Pivot;
+	const UScriptStruct* LatestType = nullptr;
+	for (int32 Index = 0; Index < Stages.Num(); ++Index)
+	{
+		if (!Stages[Index].IsValid()) continue;
+		const ELightCamsStagePhase Phase = Stages[Index].Get().GetPhase();
+		if (Phase == ELightCamsStagePhase::Any) continue;
+		if (LatestType && Phase < Latest)
+		{
+			Out.Add(FString::Printf(TEXT("Stage %d (%s, %s phase) comes after %s (%s phase): it belongs before it."), Index,
+				*Stages[Index].GetScriptStruct()->GetName(), *Phases->GetNameStringByValue(static_cast<int64>(Phase)),
+				*LatestType->GetName(), *Phases->GetNameStringByValue(static_cast<int64>(Latest))));
+			continue;
+		}
+		Latest = Phase;
+		LatestType = Stages[Index].GetScriptStruct();
+	}
+}
+
 FLightCamsValidationResult ULightCamsRigAsset::ValidateAuthoring() const
 {
 	const FLightCamsValidationResult Runtime = ValidateRuntime();
@@ -234,7 +345,7 @@ FLightCamsValidationResult ULightCamsRigAsset::ValidateAuthoring() const
 	{
 		for (int32 OtherIndex = Index + 1; Modes[Index] && OtherIndex < Modes.Num(); ++OtherIndex)
 		{
-			if (Modes[OtherIndex] && Modes[Index]->ModeTag == Modes[OtherIndex]->ModeTag)
+			if (Modes[OtherIndex] && Modes[Index]->ModeTag.IsValid() && Modes[Index]->ModeTag == Modes[OtherIndex]->ModeTag)
 			{
 				return FLightCamsValidationResult::Invalid(TEXT("Rig modes share a mode tag"));
 			}
@@ -261,6 +372,12 @@ EDataValidationResult ULightCamsModeAsset::IsDataValid(FDataValidationContext& C
 {
 	const EDataValidationResult Inherited = Super::IsDataValid(Context);
 	const EDataValidationResult Own = LightCamsRuntimePrivate::Report(ValidateAuthoring(), Context);
+	TArray<FString> Warnings;
+	GetAuthoringWarnings(Warnings);
+	for (const FString& Warning : Warnings)
+	{
+		Context.AddWarning(FText::FromString(Warning));
+	}
 	return CombineDataValidationResults(Inherited, Own);
 }
 

@@ -184,6 +184,63 @@ TEST_CLASS_WITH_FLAGS(FLightCamsAdditivesSpec, "LightCams.Additives",
 		Evaluate(Runtime, 0.0f);
 		ASSERT_THAT(IsFalse(Runtime.AddViewKick(FRotator(5.0, 0.0, 0.0))));
 		ASSERT_THAT(IsFalse(Runtime.AddFovPunch(5.0f)));
+		ASSERT_THAT(IsFalse(Runtime.AddTrauma(1.0f)));
+	}
+
+	TEST_METHOD(TraumaShakesWithinItsAmplitudeAndFadesToRest)
+	{
+		FLightCamsRuntime Runtime;
+		ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(LightCamsTest::MakeMode(0.0f));
+		FLightCamsAdditive_Trauma Trauma;
+		Trauma.MaxAngles = FRotator(4.0, 3.0, 2.0);
+		Trauma.DecayPerSecond = 2.0f;
+		Rig->Additives.Add(TInstancedStruct<FLightCamsAdditive>::Make<FLightCamsAdditive_Trauma>(Trauma));
+		Runtime.SetRig(Rig);
+		ASSERT_THAT(IsTrue(Evaluate(Runtime, Step).Rotation.IsZero()));
+		ASSERT_THAT(IsTrue(Runtime.AddTrauma(1.0f)));
+		double Largest = 0.0;
+		for (int32 Frame = 0; Frame < 20; ++Frame)
+		{
+			const FLightCamsPose Pose = Evaluate(Runtime, Step);
+			ASSERT_THAT(IsTrue(FMath::Abs(Pose.Rotation.Pitch) <= 4.0 && FMath::Abs(Pose.Rotation.Yaw) <= 3.0 && FMath::Abs(Pose.Rotation.Roll) <= 2.0));
+			Largest = FMath::Max(Largest, FMath::Abs(Pose.Rotation.Pitch) + FMath::Abs(Pose.Rotation.Yaw));
+		}
+		ASSERT_THAT(IsTrue(Largest > 0.1));
+		// Two per second fades a full hit in half a second; the base pose never shakes.
+		for (int32 Frame = 0; Frame < 20; ++Frame) { Evaluate(Runtime, Step); }
+		ASSERT_THAT(IsTrue(Evaluate(Runtime, Step).Rotation.IsZero()));
+		FLightCamsPose Base;
+		ASSERT_THAT(IsTrue(Runtime.TryGetBasePose(Base) && Base.Rotation.IsZero()));
+	}
+
+	TEST_METHOD(TraumaScaleParameterZeroTurnsTheShakeOff)
+	{
+		FLightCamsRuntime Runtime;
+		ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(LightCamsTest::MakeMode(0.0f));
+		Rig->Additives.Add(TInstancedStruct<FLightCamsAdditive>::Make<FLightCamsAdditive_Trauma>());
+		Runtime.SetRig(Rig);
+		FLightCamsParams Params;
+		Params.Set(TAG_LightCams_Param_ShakeScale, 0.0f);
+		FLightCamsContext Context = LightCamsTest::Context(Step);
+		Context.Params = &Params;
+		Runtime.AddTrauma(1.0f);
+		for (int32 Frame = 0; Frame < 10; ++Frame)
+		{
+			FLightCamsPose Pose;
+			ASSERT_THAT(IsTrue(Runtime.Evaluate(Context, nullptr, Pose)));
+			ASSERT_THAT(IsTrue(Pose.Rotation.IsZero()));
+		}
+	}
+
+	TEST_METHOD(TraumaRejectsInvalidAuthoring)
+	{
+		FLightCamsAdditive_Trauma Trauma;
+		ASSERT_THAT(IsTrue(Trauma.Validate().bValid));
+		Trauma.Frequency = 0.0f;
+		ASSERT_THAT(IsFalse(Trauma.Validate().bValid));
+		Trauma.Frequency = 10.0f;
+		Trauma.Exponent = -1.0f;
+		ASSERT_THAT(IsFalse(Trauma.Validate().bValid));
 	}
 };
 #endif

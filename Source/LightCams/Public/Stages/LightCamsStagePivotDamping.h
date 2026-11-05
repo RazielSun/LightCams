@@ -26,18 +26,20 @@ struct LIGHTCAMS_API FLightCamsStage_PivotDamping : public FLightCamsStage
 {
 	GENERATED_BODY()
 
-	UPROPERTY(EditAnywhere) bool bEnableLocationLag = false;
-	UPROPERTY(EditAnywhere) bool bEnableRotationLag = false;
+	UPROPERTY(EditAnywhere, Category="Damping") bool bEnableLocationLag = false;
+	UPROPERTY(EditAnywhere, Category="Damping") bool bEnableRotationLag = false;
 	/** Non-positive speed snaps to the ideal value. */
-	UPROPERTY(EditAnywhere) float LocationLagSpeed = 10.0f;
-	UPROPERTY(EditAnywhere) float RotationLagSpeed = 10.0f;
+	UPROPERTY(EditAnywhere, Category="Damping") float LocationLagSpeed = 10.0f;
+	UPROPERTY(EditAnywhere, Category="Damping") float RotationLagSpeed = 10.0f;
 	/** Longest the lagged pivot may trail the ideal pivot; zero means no clamp. */
-	UPROPERTY(EditAnywhere) float MaxLagDistance = 0.0f;
+	UPROPERTY(EditAnywhere, Category="Damping") float MaxLagDistance = 0.0f;
 	/** Take over the outgoing history when both modes lag location and the keys match. */
-	UPROPERTY(EditAnywhere) bool bHandOver = true;
-	UPROPERTY(EditAnywhere) FName HandOverKey = NAME_None;
+	UPROPERTY(EditAnywhere, Category="Damping") bool bHandOver = true;
+	UPROPERTY(EditAnywhere, Category="Damping") FName HandOverKey = NAME_None;
 
 	virtual UScriptStruct* GetStateType() const override { return FLightCamsPivotDampingState::StaticStruct(); }
+	virtual ELightCamsStagePhase GetPhase() const override { return ELightCamsStagePhase::Damping; }
+	virtual int32 GetMaxCount() const override { return 1; }
 	virtual FLightCamsValidationResult Validate() const override;
 	virtual void Reset(void* State) const override;
 	virtual bool SupportsHandOver() const override { return bHandOver && bEnableLocationLag; }

@@ -12,10 +12,12 @@
 #
 # Exit codes: 0 every executed test passed; 1 a test failed or none ran; 2 usage, project or engine
 # failure; 3 timeout, crash, or an incomplete run.
+# LC_TEST_ARGS adds editor arguments (split on spaces), e.g. for the drop-in smoke on the host map:
+#   LC_TEST_ARGS="-LightCamsHostMap=/Game/Maps/Lvl -LightCamsHostRig=/Game/LightCams/DA_Rig.DA_Rig" lc_test.sh --standalone LightCamsHost.
 set -uo pipefail
 
 case "${1:-}" in
-	-h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	-h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib/lc_env.sh"
@@ -52,7 +54,7 @@ rm -rf -- "$report_dir" && mkdir -p "$report_dir" "$(dirname "$log")" || { lc_er
 echo "Running tests [$filter]..."
 timeout --signal=TERM --kill-after=30s "${LC_TEST_TIMEOUT:-900}s" \
 	"$LC_EDITOR_CMD" "$LC_UPROJECT" "-ReportExportPath=$report_dir" \
-	-unattended -nullrhi -nosplash -nopause \
+	-unattended -nullrhi -nosplash -nopause ${LC_TEST_ARGS:-} \
 	"-ExecCmds=Automation RunTests $filter, Automation Quit," >"$log" 2>&1
 status=$?
 timed_out=0

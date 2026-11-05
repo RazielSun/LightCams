@@ -13,6 +13,8 @@
 #include "Misc/Paths.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
+#include "LightCamsPresets.h"
+#include "Support/LightCamsStageFixture.h"
 #include "Support/LightCamsTestHelpers.h"
 
 namespace FLightCamsPerfPrivate
@@ -114,6 +116,46 @@ TEST_CLASS_WITH_FLAGS(FLightCamsPerfSpec, "LightCams.Perf",
 		Values->SetNumberField(TEXT("mode_arena_bytes"), After.ModeArenaBytes);
 		Values->SetNumberField(TEXT("capacity_growth"), 0);
 		WriteReport(*TestRunner, TEXT("Evaluate"), Values);
+	}
+
+	/** Shipped stages (orbit on curves, crouch, shoulder, damping, lens) and additives on a real character, warmed. */
+	TEST_METHOD(Shipped)
+	{
+		constexpr int32 Frames = 10000;
+		LightCamsTest::FStageFixture Fixture;
+		FFakeSweeper Sweeper;
+		FLightCamsParams Params;
+		Fixture.Context.Sweeper = &Sweeper;
+		Fixture.Context.Params = &Params;
+		ULightCamsModeAsset* Mode = NewObject<ULightCamsModeAsset>();
+		FLightCamsOrbitPreset Preset;
+		Preset.Shoulder = 50.0f;
+		Preset.LagSpeed = 10.0f;
+		Preset.PitchDistance = { FVector2D(-60.0, 250.0), FVector2D(0.0, 400.0), FVector2D(60.0, 300.0) };
+		LightCamsPresets::Orbit(*Mode, Preset);
+		ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(Mode);
+		LightCamsPresets::Additives(*Rig);
+		FLightCamsRuntime Runtime;
+		Runtime.SetRig(Rig);
+		FLightCamsPose Pose;
+		ASSERT_THAT(IsTrue(Runtime.Evaluate(Fixture.Context, nullptr, Pose)));
+		FLightCamsMemoryProbe Before;
+		Runtime.GetMemoryProbe(Before);
+		const uint64 Begin = FPlatformTime::Cycles64();
+		for (int32 Frame = 0; Frame < Frames; ++Frame)
+		{
+			Runtime.Evaluate(Fixture.Context, nullptr, Pose);
+		}
+		const uint64 Cycles = FPlatformTime::Cycles64() - Begin;
+		FLightCamsMemoryProbe After;
+		Runtime.GetMemoryProbe(After);
+		ASSERT_THAT(IsTrue(SameProbe(Before, After), TEXT("warmed runtime grew")));
+		const TSharedRef<FJsonObject> Values = MakeShared<FJsonObject>();
+		Values->SetNumberField(TEXT("frames"), Frames);
+		Values->SetNumberField(TEXT("cycles_per_frame"), static_cast<double>(Cycles) / Frames);
+		Values->SetNumberField(TEXT("microseconds_per_frame"), FPlatformTime::ToMilliseconds64(Cycles) * 1000.0 / Frames);
+		Values->SetNumberField(TEXT("capacity_growth"), 0);
+		WriteReport(*TestRunner, TEXT("Shipped"), Values);
 	}
 
 	TEST_METHOD(Churn)
