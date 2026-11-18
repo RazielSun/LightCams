@@ -12,7 +12,9 @@ namespace LightCamsScriptLibraryPrivate
 	{
 		Asset.Modify();
 		Asset.MarkPackageDirty();
-		LightCamsInvalidateValidation();
+		if (ULightCamsModeAsset* Mode = Cast<ULightCamsModeAsset>(&Asset)) { Mode->MarkModified(); }
+		else if (ULightCamsRigAsset* Rig = Cast<ULightCamsRigAsset>(&Asset)) { Rig->MarkModified(); }
+		else { LightCamsInvalidateValidation(); }
 	}
 
 	bool IsStageType(const UScriptStruct* Type)

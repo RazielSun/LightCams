@@ -14,20 +14,35 @@ const FName ULightCamsCollisionCache::IgnoreTag(TEXT("IgnoreCameraCollision"));
 
 const TArray<const AActor*>& ULightCamsCollisionCache::GetIgnoredActors()
 {
-	UWorld* World = GetWorld();
-	const int32 ActorCount = World ? World->GetActorCount() : 0;
-	if (BuiltFrame != GFrameCounter || BuiltActorCount != ActorCount)
+	if (!bScanned)
 	{
-		BuiltFrame = GFrameCounter;
-		BuiltActorCount = ActorCount;
+		bScanned = true;
 		++RebuildCount;
-		Ignored.Reset();
-		for (TActorIterator<AActor> It(World); It; ++It)
+		Known.Reset();
+		for (TActorIterator<AActor> It(GetWorld()); It; ++It)
 		{
-			if (It->ActorHasTag(IgnoreTag)) { Ignored.Add(*It); }
+			if (It->ActorHasTag(IgnoreTag)) { Known.Add(*It); }
 		}
+		PrunedFrame = MAX_uint64;
+	}
+	if (PrunedFrame != GFrameCounter)
+	{
+		// The raw list the queries take holds only live, still tagged actors: rebuilt from the weak one once per frame.
+		PrunedFrame = GFrameCounter;
+		Known.RemoveAllSwap([](const TWeakObjectPtr<const AActor>& Actor) { return !Actor.IsValid() || !Actor->ActorHasTag(IgnoreTag); });
+		Ignored.Reset(Known.Num());
+		for (const TWeakObjectPtr<const AActor>& Actor : Known) { Ignored.Add(Actor.Get()); }
 	}
 	return Ignored;
+}
+
+void ULightCamsCollisionCache::Note(const AActor* Actor)
+{
+	if (Actor && Actor->ActorHasTag(IgnoreTag) && !Known.Contains(Actor))
+	{
+		Known.Add(Actor);
+		Ignored.AddUnique(Actor);
+	}
 }
 
 FLightCamsWorldSweeper::FLightCamsWorldSweeper(UWorld* InWorld) : World(InWorld) {}
@@ -51,37 +66,80 @@ bool FLightCamsWorldSweeper::Sweep(const FLightCamsSweepRequest& Request, FLight
 
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(LightCamsCameraSweep), false);
 	if (AActor* Target = Request.IgnoredTarget.Get()) { Params.AddIgnoredActor(Target); }
-	if (ULightCamsCollisionCache* Cache = QueryWorld->GetSubsystem<ULightCamsCollisionCache>())
+	ULightCamsCollisionCache* Cache = QueryWorld->GetSubsystem<ULightCamsCollisionCache>();
+	if (Cache)
 	{
 		Params.AddIgnoredActors(Cache->GetIgnoredActors());
 	}
+	// Pawns earlier sweeps went through stay out of the first query for a while (a vehicle in front of the camera).
+	RememberedPawns.RemoveAllSwap([](const FRememberedPawn& Pawn) { return !Pawn.Actor.IsValid() || GFrameCounter > Pawn.Frame + RememberFrames; });
+	if (!Request.bPawnsBlock)
+	{
+		for (const FRememberedPawn& Pawn : RememberedPawns) { Params.AddIgnoredActor(Pawn.Actor.Get()); }
+	}
 	FCollisionResponseParams Response;
 	Response.CollisionResponse.SetResponse(ECC_Pawn, ECR_Overlap);
-	Hits.Reset();
-	++QueryCount;
-	LightCamsDiagnostics::AddQuery();
-	QueryWorld->SweepMultiByChannel(Hits, Request.Start, Request.End, FQuat::Identity, ECC_Camera,
-		FCollisionShape::MakeSphere(Request.Radius), Params, Response);
 
 	float NearestTime = TNumericLimits<float>::Max();
-	for (const FHitResult& Hit : Hits)
+	// A blocking hit that must not count ends the multi-sweep before the walls behind it: go again without its actor.
+	constexpr int32 MaxQueries = 4;
+	FHitResult SkippedHit;
+	bool bSkippedLast = false;
+	for (int32 Query = 0; Query < MaxQueries; ++Query)
 	{
-		AActor* Actor = Hit.GetActor();
-		if (!Hit.bBlockingHit || !Actor || Actor->IsA<APawn>()
-			|| Actor->ActorHasTag(ULightCamsCollisionCache::IgnoreTag))
+		Hits.Reset();
+		++QueryCount;
+		LightCamsDiagnostics::AddQuery();
+		QueryWorld->SweepMultiByChannel(Hits, Request.Start, Request.End, FQuat::Identity, ECC_Camera,
+			FCollisionShape::MakeSphere(Request.Radius), Params, Response);
+
+		const AActor* Skipped = nullptr;
+		for (const FHitResult& Hit : Hits)
 		{
-			continue;
+			AActor* Actor = Hit.GetActor();
+			if (!Hit.bBlockingHit || !Actor)
+			{
+				continue;
+			}
+			const bool bPassThroughPawn = !Request.bPawnsBlock && Actor->IsA<APawn>();
+			if (bPassThroughPawn || Actor->ActorHasTag(ULightCamsCollisionCache::IgnoreTag))
+			{
+				Skipped = Actor;
+				SkippedHit = Hit;
+				continue;
+			}
+			if (Hit.Time < NearestTime)
+			{
+				NearestTime = Hit.Time;
+				OutHit.Time = Hit.Time;
+				OutHit.Location = Hit.Location;
+				OutHit.Normal = Hit.Normal;
+				OutHit.Actor = Actor;
+			}
 		}
-		if (Hit.Time < NearestTime)
+		bSkippedLast = Skipped != nullptr;
+		if (NearestTime != TNumericLimits<float>::Max() || !Skipped)
 		{
-			NearestTime = Hit.Time;
-			OutHit.Time = Hit.Time;
-			OutHit.Location = Hit.Location;
-			OutHit.Normal = Hit.Normal;
-			OutHit.Actor = Actor;
+			break;
+		}
+		Params.AddIgnoredActor(Skipped);
+		if (Cache) { Cache->Note(Skipped); }
+		if (Skipped->IsA<APawn>())
+		{
+			FRememberedPawn* Known = RememberedPawns.FindByPredicate([Skipped](const FRememberedPawn& Pawn) { return Pawn.Actor.Get() == Skipped; });
+			if (!Known) { Known = &RememberedPawns.AddDefaulted_GetRef(); Known->Actor = Skipped; }
+			Known->Frame = GFrameCounter;
 		}
 	}
-	const bool bHit = NearestTime != TNumericLimits<float>::Max();
+	if (NearestTime == TNumericLimits<float>::Max() && bSkippedLast)
+	{
+		// Out of retries with something still in the way: what lies behind it is unknown, so the ray stops there.
+		NearestTime = SkippedHit.Time;
+		OutHit.Time = SkippedHit.Time;
+		OutHit.Location = SkippedHit.Location;
+		OutHit.Normal = SkippedHit.Normal;
+		OutHit.Actor = SkippedHit.GetActor();
+	}	const bool bHit = NearestTime != TNumericLimits<float>::Max();
 #if ENABLE_DRAW_DEBUG
 	if (LightCamsDiagnostics::IsDrawEnabled())
 	{

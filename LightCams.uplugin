@@ -1,7 +1,7 @@
 {
 	"FileVersion": 3,
-	"Version": 5,
-	"VersionName": "0.5.0",
+	"Version": 6,
+	"VersionName": "0.6.0",
 	"FriendlyName": "LightCams",
 	"Description": "Light data-driven camera: Data Asset modes made of C++ stages, a plain-C++ runtime and one post-blend collision solve.",
 	"Category": "Camera",

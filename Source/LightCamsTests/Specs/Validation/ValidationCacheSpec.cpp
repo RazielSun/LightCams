@@ -7,7 +7,7 @@
 #include "Support/LightCamsTestHelpers.h"
 #include "UObject/UnrealType.h"
 
-TEST_CLASS_WITH_FLAGS(FLightCamsValidationCacheSpec, "LightCams.Validation.Cache",
+TEST_CLASS_WITH_FLAGS(FLightCamsValidationCacheSpec, "LightCams.ValidationCache",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 {
 	TEST_METHOD(ResultIsCachedUntilTheGenerationChanges)
@@ -55,8 +55,33 @@ TEST_CLASS_WITH_FLAGS(FLightCamsValidationCacheSpec, "LightCams.Validation.Cache
 		ASSERT_THAT(IsFalse(Mode->IsRuntimeValid()));
 		Mode->PitchMin = -50.0f;
 		Mode->PitchMax = 50.0f;
+		// LCR-9: an edit is the edited asset's news; the rig that names the mode follows it.
 		Rig->MarkModified();
+		ASSERT_THAT(IsFalse(Mode->IsRuntimeValid()));
+		Mode->MarkModified();
 		ASSERT_THAT(IsTrue(Mode->IsRuntimeValid() && Rig->IsRuntimeValid()));
+	}
+
+	/** LCR-9: marking one asset modified rechecks only the runtimes that run it, not every camera in every world. */
+	TEST_METHOD(AnEditRechecksOnlyTheRuntimesThatUseTheAsset)
+	{
+		ULightCamsModeAsset* Used = LightCamsTest::MakeMode(1.0f);
+		ULightCamsModeAsset* Other = LightCamsTest::MakeMode(2.0f);
+		FLightCamsRuntime Runtime;
+		Runtime.SetRig(LightCamsTest::MakeRig(Used));
+		FLightCamsPose Pose;
+		for (int32 Frame = 0; Frame < 3; ++Frame) { ASSERT_THAT(IsTrue(Runtime.Evaluate(LightCamsTest::Context(0.1f), nullptr, Pose))); }
+		const uint64 Warm = Runtime.GetCounters().LayoutRefreshes;
+		Other->MarkModified();
+		ASSERT_THAT(IsTrue(Runtime.Evaluate(LightCamsTest::Context(0.1f), nullptr, Pose)));
+		ASSERT_THAT(AreEqual(Warm, Runtime.GetCounters().LayoutRefreshes));
+		Used->MarkModified();
+		ASSERT_THAT(IsTrue(Runtime.Evaluate(LightCamsTest::Context(0.1f), nullptr, Pose)));
+		ASSERT_THAT(AreEqual(Warm + 1, Runtime.GetCounters().LayoutRefreshes));
+		// The global switch still reaches everything.
+		LightCamsInvalidateValidation();
+		ASSERT_THAT(IsTrue(Runtime.Evaluate(LightCamsTest::Context(0.1f), nullptr, Pose)));
+		ASSERT_THAT(AreEqual(Warm + 2, Runtime.GetCounters().LayoutRefreshes));
 	}
 
 	TEST_METHOD(BareBaseStagesSolversAndAdditivesAreRejected)

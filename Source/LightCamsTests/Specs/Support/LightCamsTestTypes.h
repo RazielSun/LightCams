@@ -8,6 +8,7 @@
 #include "LightCamsPlayerCameraManager.h"
 #include "LightCamsRuntime.h"
 #include "LightCamsTarget.h"
+#include <limits>
 #include "LightCamsTestTypes.generated.h"
 
 USTRUCT()
@@ -78,6 +79,8 @@ struct FLightCamsTestStage : public FLightCamsStage
 	static inline int32 HandOverCalls = 0;
 	static inline UObject* ObjectToCapture = nullptr;
 	static inline UScriptStruct* CustomType = nullptr;
+	/** While set, every evaluation writes a non-finite pivot (a broken stage, a NaN from gameplay). */
+	static inline bool bEmitNaN = false;
 
 	virtual UScriptStruct* GetStateType() const override
 	{
@@ -135,12 +138,35 @@ struct FLightCamsTestStage : public FLightCamsStage
 			static_cast<FLightCamsTestGCState*>(State)->Held = ObjectToCapture;
 		}
 		InOutPose.Location = FVector(X + StateValue, 0.0, 0.0);
-		InOutPose.Pivot = FVector(X, 0.0, 0.0);
+		InOutPose.Pivot = bEmitNaN ? FVector(std::numeric_limits<double>::quiet_NaN()) : FVector(X, 0.0, 0.0);
 		InOutPose.Rotation = FRotator::ZeroRotator;
 		InOutPose.FOV = 90.0f;
 	}
 };
 
+USTRUCT()
+struct FLightCamsTestPlainState
+{
+	GENERATED_BODY()
+
+	int32 Value = 0;
+};
+
+/** A stateful stage that writes no Reset of its own, as a new project stage would: the default Reset must restore it. */
+USTRUCT()
+struct FLightCamsTestPlainStateStage : public FLightCamsStage
+{
+	GENERATED_BODY()
+
+	virtual UScriptStruct* GetStateType() const override { return FLightCamsTestPlainState::StaticStruct(); }
+	virtual void Evaluate(const FLightCamsContext& Context, void* State, FLightCamsPose& InOutPose) const override
+	{
+		FLightCamsTestPlainState* Typed = GetState<FLightCamsTestPlainState>(State);
+		if (Context.DeltaTime > 0.0f) { ++Typed->Value; }
+		InOutPose.Location = FVector(Typed->Value, 0.0, 0.0);
+		InOutPose.FOV = 90.0f;
+	}
+};
 USTRUCT()
 struct FLightCamsTestSolver : public FLightCamsSolver
 {
@@ -199,6 +225,8 @@ public:
 	void EvaluateView(float DeltaTime, FMinimalViewInfo& OutView) { EvaluateViewNow(DeltaTime, OutView); }
 	void FrameView(float DeltaTime, FMinimalViewInfo& OutView) { GetCameraView(DeltaTime, OutView); }
 	void StartPlay() { BeginPlay(); }
+	using ULightCamsComponent::ApplyRecenter;
+	using ULightCamsComponent::AdvancePitchLimits;
 	void FinishPlay() { EndPlay(EEndPlayReason::Destroyed); }
 };
 

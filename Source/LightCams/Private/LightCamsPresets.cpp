@@ -46,13 +46,14 @@ namespace LightCamsPresetsPrivate
 		return Orbit;
 	}
 
-	void Lag(ULightCamsModeAsset& Mode, float Speed, bool bRotation)
+	void Lag(ULightCamsModeAsset& Mode, float Speed, bool bRotation, float MaxDistance)
 	{
 		if (Speed <= 0.0f) return;
 		FLightCamsStage_PivotDamping& Damping = Add<FLightCamsStage_PivotDamping>(Mode);
 		Damping.bEnableLocationLag = true;
 		Damping.bEnableRotationLag = bRotation;
 		Damping.LocationLagSpeed = Damping.RotationLagSpeed = Speed;
+		Damping.MaxLagDistance = FMath::Max(MaxDistance, 0.0f);
 	}
 
 	void LookAhead(ULightCamsModeAsset& Mode, float Time, float Max)
@@ -121,7 +122,7 @@ void LightCamsPresets::Orbit(ULightCamsModeAsset& Mode, const FLightCamsOrbitPre
 	Arm(Mode, X, 0.0f, Preset.Height, Preset.bArmFromCapsuleCenter);
 	if (Preset.Shoulder != 0.0f) Add<FLightCamsStage_Shoulder>(Mode).Offset = Preset.Shoulder;
 	LookAhead(Mode, Preset.LookAheadTime, Preset.LookAheadMax);
-	Lag(Mode, Preset.LagSpeed, true);
+	Lag(Mode, Preset.LagSpeed, true, Preset.LagMaxDistance);
 	Lens(Mode, Preset.FOV, 0.0f);
 	if (Preset.SpeedFov != 0.0f && Preset.SpeedFovAt > 0.0f)
 	{
@@ -142,7 +143,7 @@ void LightCamsPresets::Orbit(ULightCamsModeAsset& Mode, const FLightCamsOrbitPre
 		Keys(Look.Curve, LookKeys);
 	}
 	Mode.Recenter = Preset.Recenter;
-	LightCamsInvalidateValidation();
+	Mode.MarkModified();
 }
 
 void LightCamsPresets::Head(ULightCamsModeAsset& Mode, const FLightCamsHeadPreset& Preset)
@@ -151,11 +152,12 @@ void LightCamsPresets::Head(ULightCamsModeAsset& Mode, const FLightCamsHeadPrese
 	FLightCamsStage_Pivot& Pivot = Add<FLightCamsStage_Pivot>(Mode);
 	Pivot.SocketName = Preset.Socket;
 	Pivot.SocketComponent = Preset.SocketComponent;
+	Pivot.SocketOffset = Preset.SocketOffset;
 	Arm(Mode, { FVector2f(0.0f, Preset.Offset.X) }, Preset.Offset.Y, Preset.Offset.Z, false);
 	Lens(Mode, Preset.FOV, 0.0f);
 	Mode.PitchMin = Preset.PitchMin;
 	Mode.PitchMax = Preset.PitchMax;
-	LightCamsInvalidateValidation();
+	Mode.MarkModified();
 }
 
 void LightCamsPresets::Overhead(ULightCamsModeAsset& Mode, const FLightCamsOverheadPreset& Preset)
@@ -166,9 +168,9 @@ void LightCamsPresets::Overhead(ULightCamsModeAsset& Mode, const FLightCamsOverh
 	Pivot.FixedRotation = Preset.Rotation;
 	Arm(Mode, { FVector2f(0.0f, -Preset.Distance) }, 0.0f, 0.0f, Preset.bArmFromCapsuleCenter);
 	LookAhead(Mode, Preset.LookAheadTime, Preset.LookAheadMax);
-	Lag(Mode, Preset.LagSpeed, false);
+	Lag(Mode, Preset.LagSpeed, false, Preset.LagMaxDistance);
 	Lens(Mode, Preset.FOV, Preset.OrthoWidth);
-	LightCamsInvalidateValidation();
+	Mode.MarkModified();
 }
 
 void LightCamsPresets::Fixed(ULightCamsModeAsset& Mode, const FLightCamsFixedPreset& Preset)
@@ -180,7 +182,7 @@ void LightCamsPresets::Fixed(ULightCamsModeAsset& Mode, const FLightCamsFixedPre
 	LookAt.LookOffset = Preset.LookOffset;
 	Lens(Mode, Preset.FOV, 0.0f);
 	Mode.bSolvers = false;
-	LightCamsInvalidateValidation();
+	Mode.MarkModified();
 }
 
 bool LightCamsPresets::CollisionFeel(ULightCamsRigAsset& Rig, float SteerYawMax, float SteerPitchMax, float SpringFrequency)
@@ -192,7 +194,7 @@ bool LightCamsPresets::CollisionFeel(ULightCamsRigAsset& Rig, float SteerYawMax,
 			Collision->SteerYawMax = SteerYawMax;
 			Collision->SteerPitchMax = SteerPitchMax;
 			Collision->SpringFrequency = SpringFrequency;
-			LightCamsInvalidateValidation();
+			Rig.MarkModified();
 			return true;
 		}
 	}
@@ -218,7 +220,7 @@ void LightCamsPresets::Collision(ULightCamsRigAsset& Rig, float Radius, bool bPr
 	}
 	Rig.Solvers.Reset();
 	Rig.Solvers.Add(TInstancedStruct<FLightCamsSolver>::Make<FLightCamsSolver_Collision>(Collision));
-	LightCamsInvalidateValidation();
+	Rig.MarkModified();
 }
 
 void LightCamsPresets::Additives(ULightCamsRigAsset& Rig)
@@ -227,7 +229,7 @@ void LightCamsPresets::Additives(ULightCamsRigAsset& Rig)
 	Rig.Additives.Add(TInstancedStruct<FLightCamsAdditive>::Make<FLightCamsAdditive_ViewKick>());
 	Rig.Additives.Add(TInstancedStruct<FLightCamsAdditive>::Make<FLightCamsAdditive_FovPunch>());
 	Rig.Additives.Add(TInstancedStruct<FLightCamsAdditive>::Make<FLightCamsAdditive_Trauma>());
-	LightCamsInvalidateValidation();
+	Rig.MarkModified();
 }
 
 void LightCamsPresets::Transition(ULightCamsRigAsset& Rig, ULightCamsModeAsset* From, ULightCamsModeAsset* To, float BlendTime,
@@ -240,7 +242,7 @@ void LightCamsPresets::Transition(ULightCamsRigAsset& Rig, ULightCamsModeAsset* 
 	Row->BlendTime = BlendTime;
 	Row->BlendFunction = Function;
 	Row->BlendSpace = Space;
-	LightCamsInvalidateValidation();
+	Rig.MarkModified();
 }
 
 ULightCamsRigAsset* LightCamsPresets::MimicCamera(UObject& Outer, const UCameraComponent& Camera, const AActor& Target,
@@ -295,6 +297,9 @@ ULightCamsRigAsset* LightCamsPresets::MimicCamera(UObject& Outer, const UCameraC
 		{
 			PivotStage.SocketName = Camera.GetAttachSocketName();
 			PivotStage.SocketComponent = Camera.GetAttachParent() == Info.SocketSource.Get() ? NAME_None : SocketComponent;
+			// The camera's place on the socket turns with the bone as it did on the template: no view-space arm is left.
+			PivotStage.SocketOffset = Camera.GetRelativeLocation();
+			From = Camera.GetAttachParent()->GetSocketTransform(Camera.GetAttachSocketName()).TransformPosition(PivotStage.SocketOffset);
 		}
 		const FVector Arm = Control.UnrotateVector(Location - From + (bThirdPerson ? FVector(0.0, 0.0, EyeDrop) : FVector::ZeroVector));
 		LightCamsPresetsPrivate::Arm(*Mode, { FVector2f(0.0f, Arm.X) }, Arm.Y, Arm.Z, bThirdPerson);
@@ -310,6 +315,6 @@ ULightCamsRigAsset* LightCamsPresets::MimicCamera(UObject& Outer, const UCameraC
 		LightCamsPresetsPrivate::Arm(*Mode, { FVector2f(0.0f, Arm.X) }, Arm.Y, Arm.Z, false);
 	}
 	LightCamsPresetsPrivate::Lens(*Mode, Fov, OrthoWidth);
-	LightCamsInvalidateValidation();
+	Mode->MarkModified();
 	return Rig;
 }

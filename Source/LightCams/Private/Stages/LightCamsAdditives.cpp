@@ -28,11 +28,6 @@ FLightCamsValidationResult FLightCamsAdditive_ViewKick::Validate() const
 	return FLightCamsValidationResult::Valid();
 }
 
-void FLightCamsAdditive_ViewKick::Reset(void* State) const
-{
-	*static_cast<FLightCamsViewKickState*>(State) = FLightCamsViewKickState();
-}
-
 bool FLightCamsAdditive_ViewKick::HandleEvent(void* State, const FLightCamsEvent& Event) const
 {
 	const FRotator& Kick = Event.Rotation;
@@ -42,7 +37,7 @@ bool FLightCamsAdditive_ViewKick::HandleEvent(void* State, const FLightCamsEvent
 	}
 	// A critically damped spring released from rest with velocity v peaks at v / (w e).
 	const double Scale = static_cast<double>(Frequency) * UE_DOUBLE_EULERS_NUMBER;
-	FLightCamsViewKickState& Typed = *static_cast<FLightCamsViewKickState*>(State);
+	FLightCamsViewKickState& Typed = *GetState<FLightCamsViewKickState>(State);
 	const FRotator Candidate(
 		Typed.PendingVelocity.Pitch + Kick.Pitch * Scale,
 		Typed.PendingVelocity.Yaw + Kick.Yaw * Scale,
@@ -57,7 +52,7 @@ bool FLightCamsAdditive_ViewKick::HandleEvent(void* State, const FLightCamsEvent
 
 void FLightCamsAdditive_ViewKick::Apply(const FLightCamsContext& Context, void* State, FLightCamsPose& Pose) const
 {
-	FLightCamsViewKickState& Typed = *static_cast<FLightCamsViewKickState*>(State);
+	FLightCamsViewKickState& Typed = *GetState<FLightCamsViewKickState>(State);
 	if (Context.DeltaTime > 0.0f)
 	{
 		bool bAtRest = true;
@@ -96,11 +91,6 @@ FLightCamsValidationResult FLightCamsAdditive_FovPunch::Validate() const
 	return LightCamsValidateCurve(Curve, TEXT("FovPunch curve"));
 }
 
-void FLightCamsAdditive_FovPunch::Reset(void* State) const
-{
-	*static_cast<FLightCamsFovPunchState*>(State) = FLightCamsFovPunchState();
-}
-
 float FLightCamsAdditive_FovPunch::Sample(float Elapsed) const
 {
 	const FRichCurve* Rich = Curve.GetRichCurveConst();
@@ -114,7 +104,7 @@ bool FLightCamsAdditive_FovPunch::HandleEvent(void* State, const FLightCamsEvent
 	{
 		return false;
 	}
-	FLightCamsFovPunchState& Typed = *static_cast<FLightCamsFovPunchState*>(State);
+	FLightCamsFovPunchState& Typed = *GetState<FLightCamsFovPunchState>(State);
 	const float Candidate = Typed.Pending + Degrees;
 	if (!FMath::IsFinite(Candidate))
 	{
@@ -126,7 +116,7 @@ bool FLightCamsAdditive_FovPunch::HandleEvent(void* State, const FLightCamsEvent
 
 void FLightCamsAdditive_FovPunch::Apply(const FLightCamsContext& Context, void* State, FLightCamsPose& Pose) const
 {
-	FLightCamsFovPunchState& Typed = *static_cast<FLightCamsFovPunchState*>(State);
+	FLightCamsFovPunchState& Typed = *GetState<FLightCamsFovPunchState>(State);
 	if (Context.DeltaTime > 0.0f)
 	{
 		if (Typed.Pending != 0.0f)
@@ -167,11 +157,6 @@ FLightCamsValidationResult FLightCamsAdditive_Trauma::Validate() const
 	return FLightCamsValidationResult::Valid();
 }
 
-void FLightCamsAdditive_Trauma::Reset(void* State) const
-{
-	*static_cast<FLightCamsTraumaState*>(State) = FLightCamsTraumaState();
-}
-
 bool FLightCamsAdditive_Trauma::HandleEvent(void* State, const FLightCamsEvent& Event) const
 {
 	const float Amount = Event.Amount;
@@ -179,14 +164,14 @@ bool FLightCamsAdditive_Trauma::HandleEvent(void* State, const FLightCamsEvent& 
 	{
 		return false;
 	}
-	FLightCamsTraumaState& Typed = *static_cast<FLightCamsTraumaState*>(State);
+	FLightCamsTraumaState& Typed = *GetState<FLightCamsTraumaState>(State);
 	Typed.Pending = FMath::Clamp(Typed.Pending + Amount, -1.0f, 1.0f);
 	return true;
 }
 
 void FLightCamsAdditive_Trauma::Apply(const FLightCamsContext& Context, void* State, FLightCamsPose& Pose) const
 {
-	FLightCamsTraumaState& Typed = *static_cast<FLightCamsTraumaState*>(State);
+	FLightCamsTraumaState& Typed = *GetState<FLightCamsTraumaState>(State);
 	if (Context.DeltaTime <= 0.0f)
 	{
 		return;

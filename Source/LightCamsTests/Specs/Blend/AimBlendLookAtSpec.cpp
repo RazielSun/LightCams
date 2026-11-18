@@ -29,7 +29,7 @@ namespace FLightCamsAimBlendSpecPrivate
 
 using namespace FLightCamsAimBlendSpecPrivate;
 
-TEST_CLASS_WITH_FLAGS(FLightCamsAimBlendSpec, "LightCams.Blend.AimBlend",
+TEST_CLASS_WITH_FLAGS(FLightCamsAimBlendSpec, "LightCams.AimBlend",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 {
 	TEST_METHOD(AimPointBlendKeepsTheCentreOnTheStraightPathBetweenAimPoints)
@@ -64,7 +64,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsAimBlendSpec, "LightCams.Blend.AimBlend",
 	}
 };
 
-TEST_CLASS_WITH_FLAGS(FLightCamsLookAtSpec, "LightCams.Blend.LookAt",
+TEST_CLASS_WITH_FLAGS(FLightCamsLookAtSpec, "LightCams.LookAt",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 {
 	TEST_METHOD(TheCameraStandsAtTheAnchorAndLooksAtThePivot)

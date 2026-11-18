@@ -14,6 +14,7 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Engine/Engine.h"
+#include "Engine/World.h"
 #include "NativeGameplayTags.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectHash.h"
@@ -135,6 +136,9 @@ void ULightCamsComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		ViewFollowers.Reset();
 		LastEvaluationFrame = 0;
 		bHasLastView = false;
+		HeldRotation.Reset();
+		LastRotationManager.Reset();
+		bLastCameraCut = false;
 		WorldSweeper.SetWorld(nullptr);
 	}
 	Super::EndPlay(EndPlayReason);
@@ -200,10 +204,10 @@ void ULightCamsComponent::CancelRigLoad()
 	}
 }
 
-void ULightCamsComponent::RequestMode(UObject* Requester, ULightCamsModeAsset* Mode, int32 Priority)
+void ULightCamsComponent::RequestMode(UObject* Requester, ULightCamsModeAsset* Mode, int32 Priority, USceneComponent* InAnchor)
 {
 	if (!IsMutationThread()) { return; }
-	Runtime.GetResolver().Request(Requester, Mode, Priority);
+	Runtime.GetResolver().Request(Requester, Mode, Priority, InAnchor);
 }
 
 void ULightCamsComponent::ClearRequest(UObject* Requester)
@@ -351,6 +355,12 @@ void ULightCamsComponent::ClearAnchor(USceneComponent* Only)
 	}
 }
 
+USceneComponent* ULightCamsComponent::GetAnchor() const
+{
+	const USceneComponent* TopAnchor = nullptr;
+	return const_cast<USceneComponent*>(Runtime.TryGetTopAnchor(TopAnchor) ? TopAnchor : Anchor.Get());
+}
+
 bool ULightCamsComponent::ApplyRecenter(float DeltaTime, const FRotator& ViewRotation, FRotator& InOutDeltaRot)
 {
 	if (!IsMutationThread()) { return false; }
@@ -365,12 +375,121 @@ bool ULightCamsComponent::ApplyRecenter(float DeltaTime, const FRotator& ViewRot
 
 void ULightCamsComponent::ProcessViewRotation(APlayerCameraManager& Manager, float DeltaTime, const FRotator& ViewRotation, FRotator& InOutDeltaRot)
 {
+	ProcessViewRotation(Manager, DeltaTime, ViewRotation, InOutDeltaRot, FLightCamsPitchLimits{ -90.0f, 90.0f });
+}
+
+void ULightCamsComponent::ProcessViewRotation(APlayerCameraManager& Manager, float DeltaTime, const FRotator& ViewRotation, FRotator& InOutDeltaRot,
+	const FLightCamsPitchLimits& GameLimits)
+{
 	if (!IsMutationThread()) { return; }
+	// Only the manager of the controller this camera turns with steps it, once per frame: a spectator's manager or a
+	// second manager sharing the view in split screen would add a second recentering step.
+	const AController* Turning = GetRotationController();
+	const bool bOtherController = Manager.PCOwner && Turning && Manager.PCOwner.Get() != Turning;
+	const bool bSecondManager = LastRotationFrame == GFrameCounter && LastRotationManager.IsValid() && LastRotationManager.Get() != &Manager;
+	if (bOtherController || bSecondManager)
+	{
+		Manager.ViewPitchMin = GameLimits.Min;
+		Manager.ViewPitchMax = GameLimits.Max;
+		return;
+	}
+	LastRotationManager = &Manager;
+	LastRotationFrame = GFrameCounter;
 	Runtime.AdvancePitchLimits(DeltaTime, GFrameCounter);
 	const FLightCamsPitchLimits Limits = Runtime.GetEffectivePitchLimits();
-	Manager.ViewPitchMin = Limits.Min;
-	Manager.ViewPitchMax = Limits.Max;
+	// The game's limits stay the outer bound: a mode narrows them, it never opens what the game closed.
+	const float Min = FMath::Max(Limits.Min, GameLimits.Min);
+	const float Max = FMath::Min(Limits.Max, GameLimits.Max);
+	Manager.ViewPitchMin = Min <= Max ? Min : GameLimits.Min;
+	Manager.ViewPitchMax = Min <= Max ? Max : GameLimits.Max;
 	ApplyRecenter(DeltaTime, ViewRotation, InOutDeltaRot);
+}
+
+void ULightCamsComponent::ResetCamera()
+{
+	if (!IsMutationThread()) { return; }
+	Runtime.RequestReset();
+}
+
+void ULightCamsComponent::SetControlRotation(FRotator Rotation)
+{
+	if (!IsMutationThread() || Rotation.ContainsNaN()) { return; }
+	ControlRotationOverride = Rotation;
+}
+
+void ULightCamsComponent::ClearControlRotation()
+{
+	if (!IsMutationThread()) { return; }
+	ControlRotationOverride.Reset();
+}
+
+bool ULightCamsComponent::GetAimViewPoint(FVector& OutLocation, FRotator& OutRotation) const
+{
+	FLightCamsPose Base;
+	if (!Runtime.TryGetBasePose(Base))
+	{
+		return false;
+	}
+	OutLocation = Base.Location;
+	OutRotation = Base.Rotation;
+	return true;
+}
+
+bool ULightCamsComponent::GetPresentationOffset(FVector& OutLocation, FRotator& OutRotation) const
+{
+	FLightCamsPose Base;
+	if (!Runtime.TryGetBasePose(Base) || LastEvaluationFrame == 0)
+	{
+		return false;
+	}
+	OutLocation = LastFinalPose.Location - Base.Location;
+	OutRotation = (LastFinalPose.Rotation - Base.Rotation).GetNormalized();
+	return true;
+}
+
+const AController* ULightCamsComponent::GetRotationController() const
+{
+	for (const AActor* Candidate : { GetOwner(), GetTarget() })
+	{
+		const APawn* Pawn = Cast<APawn>(Candidate);
+		if (const AController* Controller = Pawn ? Pawn->GetController() : nullptr)
+		{
+			return Controller;
+		}
+	}
+	return nullptr;
+}
+
+FRotator ULightCamsComponent::ResolveControlRotation()
+{
+	if (ControlRotationOverride)
+	{
+		return *ControlRotationOverride;
+	}
+	if (const AController* Controller = GetRotationController())
+	{
+		return Controller->GetControlRotation();
+	}
+	// No controller here: a simulated proxy, a body after unpossess. Its replicated aim, never this camera's own output,
+	// which carries kicks and shakes and would accumulate them frame after frame.
+	for (const AActor* Candidate : { GetOwner(), GetTarget() })
+	{
+		if (const APawn* Pawn = Cast<APawn>(Candidate))
+		{
+			return Pawn->GetBaseAimRotation();
+		}
+	}
+	if (!HeldRotation)
+	{
+		HeldRotation = GetComponentRotation();
+	}
+	return *HeldRotation;
+}
+
+APlayerCameraManager* ULightCamsComponent::GetViewingManager() const
+{
+	const APlayerController* Controller = Cast<APlayerController>(GetRotationController());
+	return Controller ? Controller->PlayerCameraManager.Get() : nullptr;
 }
 
 bool ULightCamsComponent::AdvancePitchLimits(float DeltaTime, uint64 FrameCounter)
@@ -588,36 +707,72 @@ void ULightCamsComponent::DumpToLog() const
 
 void ULightCamsComponent::GetCameraView(float DeltaTime, FMinimalViewInfo& DesiredView)
 {
-	// Springs, timers and steering step once per frame however many managers or gameplay calls ask for the view.
+	// The editor asks too (the camera preview of a selected actor, thumbnails): outside a game world the pipeline would
+	// move and re-lens the instance placed in the level, and that would be saved with it. The authored view instead.
+	const UWorld* World = GetWorld();
+	if (!World || !World->IsGameWorld())
+	{
+		Super::GetCameraView(DeltaTime, DesiredView);
+		return;
+	}
+	// Springs, timers and steering step once per frame however many managers or gameplay calls ask for the view. A
+	// second call makes the view of this component again (it already stands at the pose) and puts the pose's lens on
+	// it: no step, and no copy of a whole view with its post-process settings (kilobytes) kept for it.
 	if (bHasLastView && LastViewFrame == GFrameCounter)
 	{
-		DesiredView = LastView;
+		GetPlacedView(DeltaTime, DesiredView);
+		if (LastEvaluationFrame == GFrameCounter)
+		{
+			ApplyPose(LastFinalPose, DesiredView);
+		}
 		return;
 	}
 	EvaluateViewNow(DeltaTime, DesiredView);
-	LastView = DesiredView;
 	LastViewFrame = GFrameCounter;
 	bHasLastView = true;
 }
 
+void ULightCamsComponent::GetPlacedView(float DeltaTime, FMinimalViewInfo& DesiredView)
+{
+	// LightCams places this component itself: the engine's turn toward the pawn's control rotation (a setting adoption
+	// copies from the replaced camera) would only move it before the pose moves it back.
+	const bool bPawnRotation = bUsePawnControlRotation;
+	bUsePawnControlRotation = false;
+	Super::GetCameraView(DeltaTime, DesiredView);
+	bUsePawnControlRotation = bPawnRotation;
+}
+
+void ULightCamsComponent::ApplyPose(const FLightCamsPose& Pose, FMinimalViewInfo& DesiredView)
+{
+	DesiredView.Location = Pose.Location;
+	DesiredView.Rotation = Pose.Rotation;
+	DesiredView.FOV = Pose.FOV;
+	if (Pose.OrthoWidth > 0.0f)
+	{
+		DesiredView.ProjectionMode = ECameraProjectionMode::Orthographic;
+		DesiredView.OrthoWidth = Pose.OrthoWidth;
+	}
+}
+
 void ULightCamsComponent::EvaluateViewNow(float DeltaTime, FMinimalViewInfo& DesiredView)
 {
-	Super::GetCameraView(DeltaTime, DesiredView);
+	GetPlacedView(DeltaTime, DesiredView);
 	if (!IsMutationThread()) { return; }
 	BuildFallback();
 
 	AActor* Target = GetTarget();
-	FRotator ControlRotation = GetComponentRotation();
-	for (const AActor* Candidate : { GetOwner(), Target })
-	{
-		const APawn* Pawn = Cast<APawn>(Candidate);
-		if (const AController* Controller = Pawn ? Pawn->GetController() : nullptr)
-		{
-			ControlRotation = Controller->GetControlRotation();
-			break;
-		}
-	}
+	const FRotator ControlRotation = ResolveControlRotation();
 	EnsurePitchModifier(GetOwner());
+
+	// Cuts the camera cannot see in its own motion restart it: the viewing manager's camera cut (a teleport, a sequencer
+	// cut), and a frame without a view from this camera (another view target had the screen meanwhile).
+	const APlayerCameraManager* Viewing = GetViewingManager();
+	const bool bCameraCut = Viewing && Viewing->bGameCameraCutThisFrame;
+	if ((bCameraCut && !bLastCameraCut) || (LastEvaluationFrame != 0 && GFrameCounter > LastEvaluationFrame + 1))
+	{
+		Runtime.RequestReset();
+	}
+	bLastCameraCut = bCameraCut;
 
 	FLightCamsContext Context;
 	Context.Target = Target;
@@ -637,6 +792,7 @@ void ULightCamsComponent::EvaluateViewNow(float DeltaTime, FMinimalViewInfo& Des
 		return;
 	}
 	LastEvaluationFrame = GFrameCounter;
+	LastFinalPose = Pose;
 
 	SetWorldLocationAndRotation(Pose.Location, Pose.Rotation);
 	// Followers get the base pose: view kicks and FOV punches are presentation and must not move aim traces.
@@ -647,14 +803,7 @@ void ULightCamsComponent::EvaluateViewNow(float DeltaTime, FMinimalViewInfo& Des
 		if (USceneComponent* Valid = Follower.Get()) { Valid->SetWorldLocationAndRotation(Base.Location, Base.Rotation); }
 	}
 	FieldOfView = Pose.FOV;
-	DesiredView.Location = Pose.Location;
-	DesiredView.Rotation = Pose.Rotation;
-	DesiredView.FOV = Pose.FOV;
-	if (Pose.OrthoWidth > 0.0f)
-	{
-		DesiredView.ProjectionMode = ECameraProjectionMode::Orthographic;
-		DesiredView.OrthoWidth = Pose.OrthoWidth;
-	}
+	ApplyPose(Pose, DesiredView);
 #if !UE_BUILD_SHIPPING
 	if (LightCamsDiagnostics::IsScreenDebugEnabled())
 	{

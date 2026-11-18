@@ -10,6 +10,7 @@
 #include "LightCamsWorldSweeper.h"
 #include "LightCamsComponent.generated.h"
 
+class AController;
 class APlayerCameraManager;
 
 USTRUCT()
@@ -87,8 +88,13 @@ public:
 	/** True while a SetRigAsync load is pending. */
 	UFUNCTION(BlueprintPure, Category="LightCams")
 	bool IsRigLoading() const { return PendingRigLoad.IsValid() && PendingRigLoad->IsLoadingInProgress(); }
+	/**
+	 * Asks for Mode on behalf of Requester (one request per requester; ClearRequest takes it away). Anchor, when set, is
+	 * the camera point this request's mode reads (LookAt): it stays with the mode while the mode is in the stack, also
+	 * while it blends out or MinActiveTime holds it after the request is cleared.
+	 */
 	UFUNCTION(BlueprintCallable, Category="LightCams")
-	void RequestMode(UObject* Requester, ULightCamsModeAsset* Mode, int32 Priority);
+	void RequestMode(UObject* Requester, ULightCamsModeAsset* Mode, int32 Priority, USceneComponent* Anchor = nullptr);
 	UFUNCTION(BlueprintCallable, Category="LightCams")
 	void ClearRequest(UObject* Requester);
 	UFUNCTION(BlueprintCallable, Category="LightCams")
@@ -133,17 +139,18 @@ public:
 	UFUNCTION(BlueprintCallable, Category="LightCams", meta=(WorldContext="WorldContextObject"))
 	static int32 AddTraumaAt(const UObject* WorldContextObject, FVector Location, float Amount, float InnerRadius, float OuterRadius);
 	/**
-	 * Records DeltaRot as the player's look input, then attention and the top mode's Recenter (after its delay without
-	 * look input, toward the target's motion or facing) add to it. Camera managers call it (ProcessViewRotation) before
-	 * they add DeltaRot to the view rotation. Returns true when attention or recentering turned.
-	 */
-	bool ApplyRecenter(float DeltaTime, const FRotator& ViewRotation, FRotator& InOutDeltaRot);
-	/**
 	 * What a camera manager does with this component while it processes view rotation, before it adds DeltaRot: the
 	 * pitch limits step (once per engine frame) and go to Manager, then attention and recentering add to DeltaRot.
 	 * ALightCamsPlayerCameraManager and ULightCamsPitchModifier call it.
 	 */
 	void ProcessViewRotation(APlayerCameraManager& Manager, float DeltaTime, const FRotator& ViewRotation, FRotator& InOutDeltaRot);
+	/**
+	 * The same with the game's own pitch limits as the outer bound: the manager gets the mode's limits narrowed to
+	 * GameLimits, never widened past them. A manager whose controller does not turn this camera (a spectator), or a
+	 * second manager in the same frame (a view shared in split screen), only gets GameLimits and no recentering.
+	 */
+	void ProcessViewRotation(APlayerCameraManager& Manager, float DeltaTime, const FRotator& ViewRotation, FRotator& InOutDeltaRot,
+		const FLightCamsPitchLimits& GameLimits);
 	/**
 	 * Turns the player's view toward Point at Speed (degrees per second) through the camera manager, for Duration
 	 * seconds (0: until it faces the point once). Any look input stops it. Points of interest, hint attention.
@@ -162,14 +169,47 @@ public:
 	bool HasAttention() const { return ViewControl.HasAttention(); }
 	/** The player's look input as the camera manager last handed it over (unknown without a manager this frame or the last). */
 	FLightCamsLookInput GetLookInput() const { return ViewControl.GetLookInput(GFrameCounter); }
-	/** The scene component LookAt stages place the camera at (a hint's camera point, a level marker). */
+	/**
+	 * The scene component LookAt stages place the camera at when the request of their mode carried none (a level
+	 * marker gameplay sets). Prefer the anchor of RequestMode: it lives exactly as long as its mode.
+	 */
 	UFUNCTION(BlueprintCallable, Category="LightCams")
 	void SetAnchor(USceneComponent* InAnchor);
 	/** Clears the anchor; with Only, only while the anchor is still that one. */
 	UFUNCTION(BlueprintCallable, Category="LightCams")
 	void ClearAnchor(USceneComponent* Only = nullptr);
+	/** The anchor the top mode reads: its request's, else the one SetAnchor set. */
 	UFUNCTION(BlueprintPure, Category="LightCams")
-	USceneComponent* GetAnchor() const { return Anchor.Get(); }
+	USceneComponent* GetAnchor() const;
+	/**
+	 * Restarts the camera at the next view: lag, springs, kicks and collision start from the current target, a running
+	 * blend snaps to its mode. Requests and parameters stay. Call it on a cut the camera cannot see: a cutscene that
+	 * hands the view back, a respawn, a teleport. The component also does it by itself when the viewing camera manager
+	 * marks a camera cut (SetGameCameraCutThisFrame), when it made no view in the frame before, and when the target
+	 * moves farther than the rig's TeleportDistance in one step.
+	 */
+	UFUNCTION(BlueprintCallable, Category="LightCams")
+	void ResetCamera();
+	/**
+	 * The rotation stages read as control rotation, for a camera no controller turns: a rig on a camera actor, a
+	 * cutscene or DirectorLab staging camera. It wins over the controller while set. Without it, a pawn's camera reads
+	 * its controller's control rotation, else the pawn's replicated aim (GetBaseAimRotation: simulated proxies, dead
+	 * bodies); a camera on any other actor keeps the rotation it had when it first made a view. The camera's own output
+	 * (with kicks and shakes) never feeds back into it.
+	 */
+	UFUNCTION(BlueprintCallable, Category="LightCams")
+	void SetControlRotation(FRotator Rotation);
+	UFUNCTION(BlueprintCallable, Category="LightCams")
+	void ClearControlRotation();
+	/**
+	 * Where gameplay should aim from: the view without the presentation additives (kicks, shakes, FOV punches). A camera
+	 * manager's view point (APlayerController::GetPlayerViewPoint) carries them; ALightCamsPlayerCameraManager takes them
+	 * out, an engine manager cannot. False before the first view.
+	 */
+	UFUNCTION(BlueprintCallable, Category="LightCams")
+	bool GetAimViewPoint(FVector& OutLocation, FRotator& OutRotation) const;
+	/** The last view minus its base pose: what the additives added. False before the first view. */
+	bool GetPresentationOffset(FVector& OutLocation, FRotator& OutRotation) const;
 	/** The actor stages frame instead of the owner; null returns to the owner. Control rotation stays the owner's controller's. */
 	UFUNCTION(BlueprintCallable, Category="LightCams")
 	void SetTarget(AActor* InTarget);
@@ -184,8 +224,6 @@ public:
 	 */
 	UFUNCTION(BlueprintPure, Category="LightCams")
 	float GetModeWeight(FGameplayTag Tag, bool bExact = false) const;
-	/** Advances the effective pitch limits once per engine frame; the player camera manager calls this. */
-	bool AdvancePitchLimits(float DeltaTime, uint64 FrameCounter);
 	FLightCamsPitchLimits GetEffectivePitchLimits() const;
 	FLightCamsPitchLimits GetDesiredPitchLimits() const;
 	/** Engine frame counter of the last successful view evaluation; zero before the first. */
@@ -220,6 +258,15 @@ public:
 	static void AddReferencedObjects(UObject* InThis, FReferenceCollector& Collector);
 
 protected:
+	// What ProcessViewRotation does, one manager per frame; protected so nothing steps them a second time beside it.
+	/**
+	 * Records DeltaRot as the player's look input, then attention and the top mode's Recenter (after its delay without
+	 * look input, toward the target's motion or facing) add to it. ProcessViewRotation calls it before the manager
+	 * adds DeltaRot to the view rotation. Returns true when attention or recentering turned.
+	 */
+	bool ApplyRecenter(float DeltaTime, const FRotator& ViewRotation, FRotator& InOutDeltaRot);
+	/** Advances the effective pitch limits once per engine frame; ProcessViewRotation calls this. */
+	bool AdvancePitchLimits(float DeltaTime, uint64 FrameCounter);
 	virtual void OnRegister() override;
 	virtual void OnUnregister() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -237,8 +284,7 @@ protected:
 private:
 	FLightCamsRuntime Runtime;
 	FLightCamsParamTable Params;
-	/** The view the last GetCameraView made, and the engine frame it made it in. */
-	FMinimalViewInfo LastView;
+	/** The engine frame of the last GetCameraView; a second call in it repeats that view from LastFinalPose. */
 	uint64 LastViewFrame = 0;
 	bool bHasLastView = false;
 	FLightCamsWorldSweeper WorldSweeper;
@@ -252,6 +298,17 @@ private:
 	/** Look input, attention and recentering: what the camera manager's view rotation step does with this camera. */
 	FLightCamsViewControl ViewControl;
 	TWeakObjectPtr<USceneComponent> Anchor;
+	/** SetControlRotation's rotation while set. */
+	TOptional<FRotator> ControlRotationOverride;
+	/** A non-pawn camera's rotation from its first view: what it holds without SetControlRotation. */
+	TOptional<FRotator> HeldRotation;
+	/** The last view after the additives, beside the runtime's base pose. */
+	FLightCamsPose LastFinalPose;
+	/** The manager that last processed view rotation, and in which frame: a second one in that frame does not recenter. */
+	TWeakObjectPtr<const APlayerCameraManager> LastRotationManager;
+	uint64 LastRotationFrame = 0;
+	/** The viewing manager's camera cut flag at the last view: a rising edge restarts the camera. */
+	bool bLastCameraCut = false;
 	bool bEnded = false;
 	bool bWarnedInvalidRig = false;
 
@@ -263,4 +320,14 @@ private:
 	/** Removes the pitch modifier this component added when no other live component still drives that manager. */
 	void ReleasePitchModifier();
 	void CancelRigLoad();
+	/** The controller whose control rotation this camera reads: the owner's, else the target's; null when none. */
+	const AController* GetRotationController() const;
+	/** What stages read as control rotation this view (see SetControlRotation). */
+	FRotator ResolveControlRotation();
+	/** The engine's view of this component where it stands, without its own turn toward the pawn's control rotation. */
+	void GetPlacedView(float DeltaTime, FMinimalViewInfo& DesiredView);
+	/** The pose's place and lens onto View. */
+	static void ApplyPose(const FLightCamsPose& Pose, FMinimalViewInfo& View);
+	/** The camera manager that shows this camera: its rotation controller's, if that is a player's. */
+	APlayerCameraManager* GetViewingManager() const;
 };

@@ -14,6 +14,7 @@
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 #include "LightCamsPresets.h"
+#include "Support/LightCamsAllocCounter.h"
 #include "Support/LightCamsStageFixture.h"
 #include "Support/LightCamsTestHelpers.h"
 
@@ -156,6 +157,57 @@ TEST_CLASS_WITH_FLAGS(FLightCamsPerfSpec, "LightCams.Perf",
 		Values->SetNumberField(TEXT("microseconds_per_frame"), FPlatformTime::ToMilliseconds64(Cycles) * 1000.0 / Frames);
 		Values->SetNumberField(TEXT("capacity_growth"), 0);
 		WriteReport(*TestRunner, TEXT("Shipped"), Values);
+	}
+
+	/**
+	 * LCR-6: the contract's "a warmed mode never allocates from LightCams during evaluation", counted. The shipped
+	 * third-person rig (orbit on curves, lag, collision with probes, the three additives) on a character, warmed, then
+	 * evaluated with every heap allocation of this thread counted; the sweeper is a fake that allocates nothing.
+	 */
+	TEST_METHOD(WarmAllocations)
+	{
+		constexpr int32 Frames = 2000;
+		LightCamsTest::FStageFixture Fixture;
+		FFakeSweeper Sweeper;
+		FLightCamsParams Params;
+		Fixture.Context.Sweeper = &Sweeper;
+		Fixture.Context.Params = &Params;
+		ULightCamsModeAsset* Mode = NewObject<ULightCamsModeAsset>();
+		FLightCamsOrbitPreset Preset;
+		Preset.Shoulder = 50.0f;
+		Preset.LagSpeed = 10.0f;
+		Preset.PitchDistance = { FVector2D(-60.0, 250.0), FVector2D(0.0, 400.0), FVector2D(60.0, 300.0) };
+		LightCamsPresets::Orbit(*Mode, Preset);
+		ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(Mode);
+		LightCamsPresets::Collision(*Rig, 12.0f, true);
+		LightCamsPresets::Additives(*Rig);
+		FLightCamsRuntime Runtime;
+		Runtime.SetRig(Rig);
+		FLightCamsPose Pose;
+		for (int32 Frame = 0; Frame < 10; ++Frame) { ASSERT_THAT(IsTrue(Runtime.Evaluate(Fixture.Context, nullptr, Pose))); }
+		ASSERT_THAT(IsTrue(Runtime.AddTrauma(0.5f)));
+		ASSERT_THAT(IsTrue(Runtime.Evaluate(Fixture.Context, nullptr, Pose)));
+		int64 Allocations = 0;
+		uint64 Cycles = 0;
+		{
+			FLightCamsAllocCounter Counter;
+			const uint64 Begin = FPlatformTime::Cycles64();
+			for (int32 Frame = 0; Frame < Frames; ++Frame)
+			{
+				Runtime.Evaluate(Fixture.Context, nullptr, Pose);
+			}
+			Cycles = FPlatformTime::Cycles64() - Begin;
+			Allocations = Counter.GetCount();
+		}
+		const TSharedRef<FJsonObject> Values = MakeShared<FJsonObject>();
+		Values->SetNumberField(TEXT("frames"), Frames);
+		Values->SetNumberField(TEXT("allocations"), static_cast<double>(Allocations));
+		Values->SetNumberField(TEXT("sweeps_per_frame"), static_cast<double>(Sweeper.Calls) / (Frames + 11));
+		Values->SetNumberField(TEXT("microseconds_per_frame"), FPlatformTime::ToMilliseconds64(Cycles) * 1000.0 / Frames);
+		WriteReport(*TestRunner, TEXT("WarmAllocations"), Values);
+		AddInfo(FString::Printf(TEXT("LightCamsPerf: %lld allocations in %d warm evaluations, %.2f us/evaluate"), Allocations, Frames,
+			FPlatformTime::ToMilliseconds64(Cycles) * 1000.0 / Frames));
+		ASSERT_THAT(AreEqual(static_cast<int64>(0), Allocations, TEXT("a warmed evaluation allocated")));
 	}
 
 	TEST_METHOD(Churn)

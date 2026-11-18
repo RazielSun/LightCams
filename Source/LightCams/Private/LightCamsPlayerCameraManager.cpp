@@ -21,12 +21,31 @@ ULightCamsComponent* ALightCamsPlayerCameraManager::FindActiveLightCams() const
 
 void ALightCamsPlayerCameraManager::ProcessViewRotation(float DeltaTime, FRotator& OutViewRotation, FRotator& OutDeltaRot)
 {
+	// Limits gameplay set since the last frame are the game's own; what this manager wrote itself is not.
+	if (ViewPitchMin != WrittenPitchMin) { GamePitchMin = ViewPitchMin; }
+	if (ViewPitchMax != WrittenPitchMax) { GamePitchMax = ViewPitchMax; }
 	// Restore first so losing the component, or its backend, never keeps the previous narrow limits.
-	ViewPitchMin = -DefaultPitchBound;
-	ViewPitchMax = DefaultPitchBound;
+	ViewPitchMin = GamePitchMin;
+	ViewPitchMax = GamePitchMax;
 	if (ULightCamsComponent* LightCams = FindActiveLightCams())
 	{
-		LightCams->ProcessViewRotation(*this, DeltaTime, OutViewRotation, OutDeltaRot);
+		LightCams->ProcessViewRotation(*this, DeltaTime, OutViewRotation, OutDeltaRot, FLightCamsPitchLimits{ GamePitchMin, GamePitchMax });
 	}
+	WrittenPitchMin = ViewPitchMin;
+	WrittenPitchMax = ViewPitchMax;
 	Super::ProcessViewRotation(DeltaTime, OutViewRotation, OutDeltaRot);
+}
+
+void ALightCamsPlayerCameraManager::GetCameraViewPoint(FVector& OutCamLoc, FRotator& OutCamRot) const
+{
+	Super::GetCameraViewPoint(OutCamLoc, OutCamRot);
+	const ULightCamsComponent* LightCams = FindActiveLightCams();
+	FVector Offset;
+	FRotator Turn;
+	// Only a view made this frame or the last: an older offset belongs to a picture no longer on screen.
+	if (LightCams && LightCams->GetLastEvaluationFrame() + 1 >= GFrameCounter && LightCams->GetPresentationOffset(Offset, Turn))
+	{
+		OutCamLoc -= Offset;
+		OutCamRot = (OutCamRot - Turn).GetNormalized();
+	}
 }

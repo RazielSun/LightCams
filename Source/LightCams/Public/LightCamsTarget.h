@@ -51,10 +51,28 @@ public:
 	virtual void DescribeLightCamsTarget(FLightCamsTargetInfo& Info) const = 0;
 };
 
+/**
+ * Which of a target's objects describe it: its provider (the actor or a component) and, for a pawn that is no
+ * character, its skeletal mesh. Kept by whoever describes the same target every frame (the runtime, recentering), so a
+ * description does not search the actor's components each time; it looks again when the target, its number of
+ * components or the provider changes.
+ */
+struct LIGHTCAMS_API FLightCamsTargetLookup
+{
+	TWeakObjectPtr<const AActor> Target;
+	TWeakObjectPtr<const UObject> Provider;
+	TWeakObjectPtr<USceneComponent> Mesh;
+	int32 ComponentCount = -1;
+	bool bHasProvider = false;
+	bool bHasMesh = false;
+};
+
 namespace LightCamsTarget
 {
 	/** The defaults for Target, then its provider (the actor first, else its first component that implements one). */
 	LIGHTCAMS_API void Describe(const AActor* Target, FLightCamsTargetInfo& Out);
+	/** Describe with Lookup remembering the provider and mesh between calls for the same target. */
+	LIGHTCAMS_API void Describe(const AActor* Target, FLightCamsTargetInfo& Out, FLightCamsTargetLookup& Lookup);
 	/** The context's described target, or Scratch described from Context.Target when a caller drove a stage directly. */
 	LIGHTCAMS_API const FLightCamsTargetInfo& Get(const FLightCamsContext& Context, FLightCamsTargetInfo& Scratch);
 }

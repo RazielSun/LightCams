@@ -27,6 +27,11 @@ public:
 	bool bAddedByLightCams = false;
 
 private:
+	/** The game's limits: the manager's when this was added, or what gameplay set since. The outer bound of every mode. */
 	float OriginalPitchMin = -89.9f;
 	float OriginalPitchMax = 89.9f;
+	/** What this modifier last wrote, so a change gameplay made since is told apart from it. */
+	float WrittenPitchMin = 0.0f;
+	float WrittenPitchMax = 0.0f;
+	bool bWroteLimits = false;
 };

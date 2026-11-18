@@ -2,404 +2,17 @@
 
 #pragma once
 
-#include "CoreMinimal.h"
-#include "Engine/DataAsset.h"
-#include "GameplayTagContainer.h"
-#if WITH_EDITOR
-#include "Misc/DataValidation.h"
-#endif
-#include "NativeGameplayTags.h"
-#include "StructUtils/InstancedStruct.h"
-#include "LightCamsRuntime.generated.h"
+// The runtime that steps one camera: state layouts and arenas, the resolver, the live stack. Hosts and stages include
+// the headers below it for the types they need; this one is the pipeline's own machinery (and its tests').
 
-class AActor;
+#include "LightCamsTypes.h"
+#include "LightCamsNodes.h"
+#include "LightCamsAssets.h"
+#include "LightCamsTarget.h"
+
 class FReferenceCollector;
-struct FRuntimeFloatCurve;
-class ULightCamsModeAsset;
-class ULightCamsRigAsset;
+class UObject;
 class USceneComponent;
-class UWorld;
-struct FLightCamsTargetInfo;
-
-LIGHTCAMS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_LightCams_Param_Shoulder);
-LIGHTCAMS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_LightCams_Param_AimAlpha);
-/** Lens multiplier the host drives: FOV in perspective, width in orthographic. 1 when unset. */
-LIGHTCAMS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_LightCams_Param_Zoom);
-/** Multiplier of trauma shakes, e.g. an accessibility setting: 0 turns them off. 1 when unset. */
-LIGHTCAMS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_LightCams_Param_ShakeScale);
-/** Gameplay's "in combat" flag (0/1): collision steering and recentering can be blocked by it. */
-LIGHTCAMS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_LightCams_Param_Combat);
-/** Multiplier of the collision spring frequency (tighter in combat). 1 when unset. */
-LIGHTCAMS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_LightCams_Param_CollisionStiffness);
-
-/** Bumps the validation generation: cached IsRuntimeValid results are recomputed. Editor edits call it themselves. */
-LIGHTCAMS_API void LightCamsInvalidateValidation();
-/** The current validation generation; it changes whenever a mode or rig may have been edited. Never zero. */
-LIGHTCAMS_API uint32 LightCamsValidationGeneration();
-
-USTRUCT(BlueprintType)
-struct LIGHTCAMS_API FLightCamsPose
-{
-	GENERATED_BODY()
-
-	UPROPERTY(BlueprintReadOnly, Category="LightCams") FVector Location = FVector::ZeroVector;
-	UPROPERTY(BlueprintReadOnly, Category="LightCams") FRotator Rotation = FRotator::ZeroRotator;
-	UPROPERTY(BlueprintReadOnly, Category="LightCams") float FOV = 90.0f;
-	UPROPERTY(BlueprintReadOnly, Category="LightCams") FVector Pivot = FVector::ZeroVector;
-	/** Positive: orthographic with this width. Zero: the component's own projection (perspective unless authored otherwise). */
-	UPROPERTY(BlueprintReadOnly, Category="LightCams") float OrthoWidth = 0.0f;
-
-	bool IsFinite() const;
-	static FLightCamsPose Blend(const FLightCamsPose& A, const FLightCamsPose& B, float Alpha);
-	/**
-	 * Blend that keeps the screen centre on a straight path: positions blend, and the view looks from the blended
-	 * position at the blend of both poses' aim points (each pose's location plus AimDistance along its view).
-	 */
-	static FLightCamsPose BlendAimPoint(const FLightCamsPose& A, const FLightCamsPose& B, float Alpha, float AimDistance);
-};
-
-struct LIGHTCAMS_API FLightCamsParams
-{
-	bool Set(FGameplayTag Name, float Value);
-	float Get(FGameplayTag Name, float DefaultValue = 0.0f) const;
-	/** The value, or null when the parameter is unset. */
-	const float* Find(FGameplayTag Name) const;
-	bool Remove(FGameplayTag Name);
-	void Reset();
-	int32 Num() const { return Values.Num(); }
-	int32 Capacity() const { return Values.Max(); }
-	const TArray<TPair<FGameplayTag, float>, TInlineAllocator<16>>& GetValues() const { return Values; }
-
-private:
-	TArray<TPair<FGameplayTag, float>, TInlineAllocator<16>> Values;
-	bool bWarnedCapacity = false;
-};
-
-struct LIGHTCAMS_API FLightCamsSweepRequest
-{
-	FVector Start = FVector::ZeroVector;
-	FVector End = FVector::ZeroVector;
-	float Radius = 0.0f;
-	TWeakObjectPtr<AActor> IgnoredTarget;
-};
-
-struct LIGHTCAMS_API FLightCamsSweepHit
-{
-	float Time = 1.0f;
-	FVector Location = FVector::ZeroVector;
-	FVector Normal = FVector::UpVector;
-	TWeakObjectPtr<AActor> Actor;
-};
-
-class LIGHTCAMS_API ILightCamsSweeper
-{
-public:
-	virtual ~ILightCamsSweeper() = default;
-	virtual bool Sweep(const FLightCamsSweepRequest& Request, FLightCamsSweepHit& OutHit) = 0;
-};
-
-/**
- * The player's own view turns, as the camera manager handed them over before LightCams added attention or recentering.
- * One source for everything that must tell the player's turn from the camera's (collision steering, recentering).
- */
-struct LIGHTCAMS_API FLightCamsLookInput
-{
-	/** False when no camera manager processed this camera's view rotation this frame or the last: consumers guess. */
-	bool bKnown = false;
-	/** The player's turn this frame, degrees. */
-	FRotator Delta = FRotator::ZeroRotator;
-	/** Seconds since the player last turned the view; zero in a frame with a turn. */
-	float TimeSince = TNumericLimits<float>::Max();
-	/** Which way the player's last yaw turn went (-1, 0, 1). */
-	int8 LastYawSign = 0;
-};
-
-struct LIGHTCAMS_API FLightCamsContext
-{
-	TWeakObjectPtr<AActor> Target;
-	TWeakObjectPtr<UWorld> World;
-	float DeltaTime = 0.0f;
-	FRotator ControlRotation = FRotator::ZeroRotator;
-	/** Effective limits for this evaluation; the runtime fills them in, hosts only set them when driving a stage directly. */
-	float PitchMin = -89.0f;
-	float PitchMax = 89.0f;
-	const FLightCamsParams* Params = nullptr;
-	ILightCamsSweeper* Sweeper = nullptr;
-	/** Target described once for this evaluation (LightCamsTarget::Describe); stages read it through LightCamsTarget::Get. */
-	const FLightCamsTargetInfo* TargetInfo = nullptr;
-	/** A world point for stages that place the camera in the level (LookAt), set on the component; none when unset. */
-	TWeakObjectPtr<const USceneComponent> Anchor;
-	/** The player's look input (FLightCamsViewControl); null when the host steps the pipeline without a camera manager. */
-	const FLightCamsLookInput* LookInput = nullptr;
-
-	bool IsFinite() const { return FMath::IsFinite(DeltaTime) && !ControlRotation.ContainsNaN(); }
-};
-
-struct LIGHTCAMS_API FLightCamsValidationResult
-{
-	bool bValid = true;
-	FString Reason;
-
-	static FLightCamsValidationResult Valid() { return {}; }
-	static FLightCamsValidationResult Invalid(FString InReason)
-	{
-		FLightCamsValidationResult Result;
-		Result.bValid = false;
-		Result.Reason = MoveTemp(InReason);
-		return Result;
-	}
-};
-
-/** Rejects an empty curve and any non-finite key time, value or tangent. */
-LIGHTCAMS_API FLightCamsValidationResult LightCamsValidateCurve(const FRuntimeFloatCurve& Curve, const TCHAR* Name);
-
-LIGHTCAMS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_LightCams_Event_ViewKick);
-LIGHTCAMS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_LightCams_Event_FovPunch);
-LIGHTCAMS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_LightCams_Event_Trauma);
-
-/**
- * Something that happened to the camera: a view kick (Rotation, degrees), a FOV punch (Amount, degrees), trauma
- * (Amount, 0..1), or a project's own type. The rig's solvers and additives see every event; each takes the types it knows.
- */
-USTRUCT(BlueprintType)
-struct LIGHTCAMS_API FLightCamsEvent
-{
-	GENERATED_BODY()
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="LightCams") FGameplayTag Type;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="LightCams") FRotator Rotation = FRotator::ZeroRotator;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="LightCams") float Amount = 0.0f;
-
-	bool IsFinite() const { return !Rotation.ContainsNaN() && FMath::IsFinite(Amount); }
-};
-
-/** What every stage, solver and additive shares: its state, its validation, its limit per mode or rig, its events. */
-USTRUCT(BlueprintType)
-struct LIGHTCAMS_API FLightCamsNode
-{
-	GENERATED_BODY()
-
-	virtual ~FLightCamsNode() = default;
-	/** The struct this node keeps per camera between frames, in the runtime's state arena; null when stateless. */
-	virtual UScriptStruct* GetStateType() const { return nullptr; }
-	/** Runtime-safe check of the authored scalars and curves; an invalid node makes its mode or rig unusable. */
-	virtual FLightCamsValidationResult Validate() const { return FLightCamsValidationResult::Valid(); }
-	virtual void Reset(void* State) const {}
-	/**
-	 * How many nodes of this type one mode (stages, an authoring rule) or one rig (solvers and additives, a runtime
-	 * rule) may hold; zero for any number.
-	 */
-	virtual int32 GetMaxCount() const { return 0; }
-	/** Takes an event sent to the camera into the node's state. Returns false when this node ignores it. */
-	virtual bool HandleEvent(void* State, const FLightCamsEvent& Event) const { return false; }
-};
-
-/** Where in a mode's chain a stage belongs; authoring validation warns about a stage after one of a later phase. */
-UENUM(BlueprintType)
-enum class ELightCamsStagePhase : uint8
-{
-	/** Pivot and rotation source. */
-	Pivot,
-	/** The arm from pivot to camera (Orbit, Shoulder, Crouch). */
-	Arm,
-	/** Moves of camera and pivot together (LookAhead, Drive offsets). */
-	Offset,
-	/** Lag of the finished arm (PivotDamping). */
-	Damping,
-	/** The lens (Lens writes FOV and width). */
-	Lens,
-	/** After the lens (Drive lens outputs). */
-	PostLens,
-	/** No place of its own: never warned about. */
-	Any
-};
-
-USTRUCT(BlueprintType)
-struct LIGHTCAMS_API FLightCamsStage : public FLightCamsNode
-{
-	GENERATED_BODY()
-
-	virtual bool SupportsHandOver() const { return false; }
-	virtual FName GetHandOverKey() const { return NAME_None; }
-	virtual void HandOver(void* NewState, const void* OldState) const {}
-	virtual ELightCamsStagePhase GetPhase() const { return ELightCamsStagePhase::Any; }
-	virtual void Evaluate(const FLightCamsContext& Context, void* State, FLightCamsPose& InOutPose) const {}
-};
-
-USTRUCT(BlueprintType)
-struct LIGHTCAMS_API FLightCamsSolver : public FLightCamsNode
-{
-	GENERATED_BODY()
-
-	virtual void Solve(const FLightCamsContext& Context, void* State, FLightCamsPose& InOutPose) const {}
-};
-
-USTRUCT(BlueprintType)
-struct LIGHTCAMS_API FLightCamsAdditive : public FLightCamsNode
-{
-	GENERATED_BODY()
-
-	/** Applies to the copy of the base pose that becomes the final view; it must not touch anything else. */
-	virtual void Apply(const FLightCamsContext& Context, void* State, FLightCamsPose& InOutPose) const {}
-};
-
-/** How a blend moves the view between two poses. */
-UENUM(BlueprintType)
-enum class ELightCamsBlendSpace : uint8
-{
-	/** Location and per-axis rotation interpolate (the original contract). */
-	Linear,
-	/** The screen centre travels straight between the two aim points: no swing of the centre (aim <-> follow). */
-	AimPoint
-};
-
-/** Shapes the blend weight from the linear progress alpha. Linear ignores the exponent. */
-UENUM(BlueprintType)
-enum class ELightCamsBlendFunction : uint8
-{
-	Linear,
-	EaseIn,
-	EaseOut,
-	EaseInOut
-};
-
-USTRUCT(BlueprintType)
-struct LIGHTCAMS_API FLightCamsTransition
-{
-	GENERATED_BODY()
-
-	UPROPERTY(EditAnywhere, Category="Transition") TObjectPtr<ULightCamsModeAsset> From = nullptr;
-	UPROPERTY(EditAnywhere, Category="Transition") TObjectPtr<ULightCamsModeAsset> To = nullptr;
-	UPROPERTY(EditAnywhere, Category="Transition") float BlendTime = 0.0f;
-	UPROPERTY(EditAnywhere, Category="Transition") ELightCamsBlendFunction BlendFunction = ELightCamsBlendFunction::Linear;
-	UPROPERTY(EditAnywhere, Category="Transition") float BlendExponent = 4.0f;
-	UPROPERTY(EditAnywhere, Category="Transition") ELightCamsBlendSpace BlendSpace = ELightCamsBlendSpace::Linear;
-};
-
-/** What recentering turns the view toward. */
-UENUM(BlueprintType)
-enum class ELightCamsRecenterTarget : uint8
-{
-	/** Where the target moves (along the ground). */
-	Velocity,
-	/** Where the target faces. */
-	ActorForward
-};
-
-/**
- * Turns control rotation back behind the target after the player stops looking around. The camera manager applies it
- * before it adds the look input (ULightCamsPitchModifier or ALightCamsPlayerCameraManager): the one place LightCams
- * turns control rotation, opt-in per mode.
- */
-USTRUCT(BlueprintType)
-struct LIGHTCAMS_API FLightCamsRecenter
-{
-	GENERATED_BODY()
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Recenter") bool bEnabled = false;
-	/** Seconds without look input before recentering starts; any look input restarts the wait. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Recenter", meta=(ClampMin=0)) float Delay = 1.5f;
-	/** Degrees per second of yaw. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Recenter", meta=(ClampMin=0)) float YawSpeed = 90.0f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Recenter") ELightCamsRecenterTarget Target = ELightCamsRecenterTarget::Velocity;
-	/** Ground speed below which nothing recenters (cm/s); zero recenters while standing too (ActorForward). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Recenter", meta=(ClampMin=0)) float MinSpeed = 100.0f;
-	/** Also bring pitch to RestPitch at PitchSpeed. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Recenter") bool bPitch = false;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Recenter") float RestPitch = -10.0f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Recenter", meta=(ClampMin=0)) float PitchSpeed = 45.0f;
-	/** A parameter above 0.5 holds recentering off (combat, aiming); none never blocks. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Recenter") FGameplayTag BlockParam;
-};
-
-UCLASS(BlueprintType)
-class LIGHTCAMS_API ULightCamsModeAsset : public UPrimaryDataAsset
-{
-	GENERATED_BODY()
-
-public:
-	/** Optional. Gameplay asks IsModeActive by tag (hierarchically); a rig refuses two of its modes with the same tag. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Mode") FGameplayTag ModeTag;
-	UPROPERTY(EditAnywhere, Category="Mode") TArray<TInstancedStruct<FLightCamsStage>> Stages;
-	UPROPERTY(EditAnywhere, Category="Blend") float BlendIn = 0.0f;
-	UPROPERTY(EditAnywhere, Category="Blend") ELightCamsBlendFunction BlendFunction = ELightCamsBlendFunction::Linear;
-	UPROPERTY(EditAnywhere, Category="Blend") float BlendExponent = 4.0f;
-	UPROPERTY(EditAnywhere, Category="Blend") ELightCamsBlendSpace BlendSpace = ELightCamsBlendSpace::Linear;
-	/**
-	 * The rig's solvers (collision) apply to this mode. Off for a camera placed in the level (LookAt): during a blend the
-	 * solved and unsolved poses mix by the live weight of the modes that want solvers, so turning it off never pops.
-	 */
-	UPROPERTY(EditAnywhere, Category="Mode") bool bSolvers = true;
-	/**
-	 * Seconds this mode stays on top once pushed, whatever the requests do meanwhile, unless a request with a higher
-	 * priority than the one that pushed it arrives. Against flicker at zone borders and fast gameplay toggles.
-	 */
-	UPROPERTY(EditAnywhere, Category="Blend") float MinActiveTime = 0.0f;
-	UPROPERTY(EditAnywhere, Category="Pitch") float PitchMin = -89.0f;
-	UPROPERTY(EditAnywhere, Category="Pitch") float PitchMax = 89.0f;
-	UPROPERTY(EditAnywhere, Category="Recenter") FLightCamsRecenter Recenter;
-
-	/** Runtime-safe rejection rules; the one rule set that the editor validation also reports. */
-	FLightCamsValidationResult ValidateRuntime() const;
-	/** ValidateRuntime plus the rules that only apply to authored shipped modes: Pivot and Lens, each exactly once. */
-	FLightCamsValidationResult ValidateAuthoring() const;
-	/**
-	 * Advice that never blocks the mode: each stage placed after a stage of a later phase (ELightCamsStagePhase), e.g. a
-	 * Drive FOV output before Lens, which Lens then overwrites. The editor's data validation shows them as warnings.
-	 */
-	void GetAuthoringWarnings(TArray<FString>& Out) const;
-	/** ValidateRuntime().bValid computed once per validation generation; the per-frame paths use this one. */
-	bool IsRuntimeValid() const;
-	/** Call after changing this mode at runtime from code: cached validity is recomputed (LightCamsInvalidateValidation). */
-	UFUNCTION(BlueprintCallable, Category="LightCams")
-	void MarkModified();
-
-	virtual void PostLoad() override;
-#if WITH_EDITOR
-	virtual void PostEditChangeProperty(FPropertyChangedEvent& Event) override;
-	virtual void PostEditUndo() override;
-	virtual EDataValidationResult IsDataValid(FDataValidationContext& Context) const override;
-#endif
-
-private:
-	mutable uint32 ValidatedGeneration = 0;
-	mutable bool bValidatedResult = false;
-};
-
-UCLASS(BlueprintType)
-class LIGHTCAMS_API ULightCamsRigAsset : public UDataAsset
-{
-	GENERATED_BODY()
-
-public:
-	UPROPERTY(EditAnywhere, Category="Modes") TObjectPtr<ULightCamsModeAsset> DefaultMode = nullptr;
-	UPROPERTY(EditAnywhere, Category="Modes") TArray<FLightCamsTransition> Transitions;
-	UPROPERTY(EditAnywhere, Category="Solvers") TArray<TInstancedStruct<FLightCamsSolver>> Solvers;
-	UPROPERTY(EditAnywhere, Category="Additives") TArray<TInstancedStruct<FLightCamsAdditive>> Additives;
-	UPROPERTY(EditAnywhere, Category="Pitch") float PitchLimitBlendSpeed = 180.0f;
-	/** How far ahead of each pose its aim point lies for AimPoint blends (cm). */
-	UPROPERTY(EditAnywhere, Category="Modes") float BlendAimDistance = 2000.0f;
-
-	FLightCamsValidationResult ValidateRuntime() const;
-	/** ValidateRuntime plus duplicate mode tags across the rig's default and transition modes. */
-	FLightCamsValidationResult ValidateAuthoring() const;
-	/** ValidateRuntime().bValid computed once per validation generation. */
-	bool IsRuntimeValid() const;
-	/** Call after changing this rig at runtime from code: cached validity is recomputed (LightCamsInvalidateValidation). */
-	UFUNCTION(BlueprintCallable, Category="LightCams")
-	void MarkModified();
-
-	virtual void PostLoad() override;
-#if WITH_EDITOR
-	virtual void PostEditChangeProperty(FPropertyChangedEvent& Event) override;
-	virtual void PostEditUndo() override;
-	virtual EDataValidationResult IsDataValid(FDataValidationContext& Context) const override;
-#endif
-
-private:
-	mutable uint32 ValidatedGeneration = 0;
-	mutable bool bValidatedResult = false;
-};
 
 struct LIGHTCAMS_API FLightCamsStateSlot
 {
@@ -460,6 +73,8 @@ public:
 	bool Initialize(const FLightCamsStateLayout& InLayout);
 	void Reset();
 	void* Get(int32 Slot) const;
+	/** The state type the slot holds; null for a slot this arena does not have. */
+	const UScriptStruct* GetType(int32 Slot) const { return Memory && Layout.Slots.IsValidIndex(Slot) ? Layout.Slots[Slot].Type.Get() : nullptr; }
 	int32 GetBytes() const { return Layout.TotalBytes; }
 	int32 GetInitializedCount() const { return Initialized; }
 	void AddReferencedObjects(FReferenceCollector& Collector, const UObject* Owner);
@@ -476,17 +91,32 @@ struct LIGHTCAMS_API FLightCamsRequestInfo
 	TWeakObjectPtr<UObject> Requester;
 	TObjectPtr<ULightCamsModeAsset> Mode = nullptr;
 	int32 Priority = 0;
+	TWeakObjectPtr<const USceneComponent> Anchor;
+};
+
+/** What the resolver picked: the winning request's mode, priority and anchor, or a default mode. */
+struct LIGHTCAMS_API FLightCamsResolved
+{
+	ULightCamsModeAsset* Mode = nullptr;
+	/** MIN_int32 for a default mode. */
+	int32 Priority = MIN_int32;
+	TWeakObjectPtr<const USceneComponent> Anchor;
+	/** The request carried an anchor (it may have been destroyed since). */
+	bool bAnchored = false;
 };
 
 class LIGHTCAMS_API FLightCamsResolver
 {
 public:
-	bool Request(UObject* Requester, ULightCamsModeAsset* Mode, int32 Priority);
+	/** Anchor, when set, is the camera point of this request: the mode reads it for as long as it stays in the stack. */
+	bool Request(UObject* Requester, ULightCamsModeAsset* Mode, int32 Priority, const USceneComponent* Anchor = nullptr);
 	void Clear(UObject* Requester);
 	void ClearAll();
 	void Prune();
 	/** The winning request's mode, else the rig default, else Fallback. OutPriority gets the winner's, MIN_int32 for a default. */
 	ULightCamsModeAsset* Resolve(ULightCamsRigAsset* Rig, ULightCamsModeAsset* Fallback, int32* OutPriority = nullptr);
+	/** Resolve with the winning request's anchor. */
+	FLightCamsResolved ResolveRequest(ULightCamsRigAsset* Rig, ULightCamsModeAsset* Fallback);
 	/** The rows in winning order (priority, then newest), for diagnostics. */
 	void GetRequests(TArray<FLightCamsRequestInfo>& Out) const;
 	void AddReferencedObjects(FReferenceCollector& Collector);
@@ -500,7 +130,11 @@ private:
 		TObjectPtr<ULightCamsModeAsset> Mode;
 		int32 Priority = 0;
 		uint64 Serial = 0;
+		TWeakObjectPtr<const USceneComponent> Anchor;
+		bool bAnchored = false;
 	};
+
+	FRow* FindWinner();
 
 	TArray<FRow, TInlineAllocator<8>> Rows;
 	uint64 NextSerial = 0;
@@ -516,6 +150,10 @@ struct LIGHTCAMS_API FLightCamsLiveEntry
 	ELightCamsBlendFunction Function = ELightCamsBlendFunction::Linear;
 	float Exponent = 4.0f;
 	ELightCamsBlendSpace Space = ELightCamsBlendSpace::Linear;
+	/** The anchor of the request that put this mode on top; stages read it while the entry is live (blend out, hold). */
+	TWeakObjectPtr<const USceneComponent> Anchor;
+	/** The request carried an anchor: stages read it (or, once it is destroyed, LookAt holds its last place). */
+	bool bAnchored = false;
 
 	void SetAlpha(float NewAlpha);
 	/** Sets the weight and the progress that produces it, as when a lower mode is pushed back on top. */
@@ -548,6 +186,8 @@ struct LIGHTCAMS_API FLightCamsRuntimeCounters
 	uint64 StageEvaluations = 0;
 	uint64 SolverEvaluations = 0;
 	uint64 AdditiveEvaluations = 0;
+	/** Times the layouts were checked against edited assets (RefreshLayouts). */
+	uint64 LayoutRefreshes = 0;
 };
 
 class LIGHTCAMS_API FLightCamsRuntime
@@ -557,7 +197,17 @@ public:
 	void Reset();
 	FLightCamsResolver& GetResolver() { return Resolver; }
 	const FLightCamsResolver& GetResolver() const { return Resolver; }
+	/**
+	 * One pipeline step. False when nothing usable came out: an invalid mode, a target that describes a non-finite place
+	 * (the step is skipped), or a non-finite pose (the state restarts on the next step). Both warn once.
+	 */
 	bool Evaluate(const FLightCamsContext& Context, ULightCamsModeAsset* Fallback, FLightCamsPose& OutPose);
+	/**
+	 * Restarts the camera's state on the next Evaluate: stage and rig state (lag, springs, kicks, collision), the blend
+	 * stack collapses onto its top mode, the pitch limits snap. Requests and parameters stay. For camera cuts and teleports.
+	 */
+	void RequestReset() { bResetPending = true; }
+	bool IsResetPending() const { return bResetPending; }
 	bool HasBasePose() const { return bHasBasePose; }
 	bool TryGetBasePose(FLightCamsPose& Out) const;
 	ULightCamsModeAsset* GetTopMode() const;
@@ -586,6 +236,8 @@ public:
 	const FLightCamsRuntimeCounters& GetCounters() const { return Counters; }
 	void AddReferencedObjects(FReferenceCollector& Collector, const UObject* Owner);
 	const TArray<FLightCamsLiveEntry, TInlineAllocator<8>>& GetLive() const { return Live; }
+	/** The anchor the top mode reads when its request carried one; false when it reads the component's own. */
+	bool TryGetTopAnchor(const USceneComponent*& OutAnchor) const;
 
 private:
 	struct FCache
@@ -605,8 +257,8 @@ private:
 	TArray<int32> RigSolverToSlot;
 	TArray<int32> RigAdditiveToSlot;
 	FLightCamsStateArena RigArena;
-	/** Validation generation the layouts were last checked against. */
-	uint32 CheckedGeneration = 0;
+	/** What the layouts were last checked against: the global generation, the rig's dependency key, the cached modes' revisions. */
+	uint64 CheckedEpoch = 0;
 	/** The rig became invalid while in use: its solvers and additives sit out until it is valid again. */
 	bool bRigSuspended = false;
 	bool bWarnedRigSuspended = false;
@@ -621,6 +273,18 @@ private:
 	bool bPitchAdvanced = false;
 	bool bHasBasePose = false;
 	bool bWarnedCacheGrowth = false;
+	bool bResetPending = false;
+	/** The solvers sat out the last step (no live mode wanted them): they restart when a mode that wants them comes in. */
+	bool bSolversIdle = false;
+	bool bWarnedNonFinitePose = false;
+	bool bWarnedNonFiniteTarget = false;
+	/** Where the target was at the last evaluation, for the teleport check. */
+	FVector LastTargetLocation = FVector::ZeroVector;
+	/** Which of the target's objects describe it, kept between evaluations. */
+	FLightCamsTargetLookup TargetLookup;
+	bool bHasLastTarget = false;
+	/** How much more than its velocity times the step a target may travel before it counts as a teleport. */
+	static constexpr double TeleportSpeedSlack = 1.5;
 
 	FCache* FindOrCreate(ULightCamsModeAsset* Mode);
 	bool BuildModeLayout(FCache& Entry);
@@ -628,8 +292,15 @@ private:
 	bool BuildRigLayout();
 	/** Rebuilds the layouts whose asset changed shape, drops modes that became invalid, suspends an invalid rig. */
 	void RefreshLayouts();
-	/** True when a live mode's or the rig's config count no longer matches its layout (edited without MarkModified). */
-	bool HasLayoutCountMismatch() const;
+	/**
+	 * RefreshLayouts when an asset may have changed since the last check (validation generation, config counts). Every
+	 * entry point that touches node state calls it first: Evaluate, SendEvent (kicks, trauma) and the reset.
+	 */
+	void EnsureLayoutsCurrent();
+	/** The global generation, the rig's dependency key and the cached modes' revisions, mixed. */
+	uint64 ComputeEpoch() const;
+	/** True when a cached mode's or the rig's configs no longer match their layout key (edited without MarkModified). */
+	bool HasLayoutMismatch() const;
 	bool IsRigUsable() const { return Rig && !bRigSuspended; }
 	void SelectBlend(ULightCamsModeAsset* From, ULightCamsModeAsset* To, FLightCamsLiveEntry& Entry) const;
 	bool Push(ULightCamsModeAsset* Mode);
@@ -639,8 +310,23 @@ private:
 	void HandOver(const FCache& Outgoing, FCache& Incoming);
 	void AdvanceStack(float DeltaTime);
 	bool BlendStack(const FLightCamsContext& Context, FLightCamsPose& OutPose);
-	void EvaluateMode(const FLightCamsContext& Context, FCache& Entry, FLightCamsPose& Pose);
+	void EvaluateMode(const FLightCamsContext& Context, const FLightCamsLiveEntry& LiveEntry, FCache& Entry, FLightCamsPose& Pose);
+	/** The rig's solvers on the blended pose, each with Context.SolverWeight (see AppliesSolverWeight). */
 	void EvaluateSolvers(const FLightCamsContext& Context, FLightCamsPose& InOutPose);
 	void EvaluateAdditives(const FLightCamsContext& Context, FLightCamsPose& InOutPose);
 	void ResetPitchLimits();
+	/** What RequestReset asked for, once the layouts are current and the top mode is pushed. */
+	void ApplyReset();
+	/** Evaluate's steps. PrepareStep: a finite context, current layouts, the target described, the teleport check. */
+	bool PrepareStep(FLightCamsContext& Context, FLightCamsTargetInfo& Described);
+	/** The winning request (or the held top) pushed, its anchor, the top's time, the desired pitch limits. */
+	bool SelectTop(const FLightCamsContext& Context, ULightCamsModeAsset* Fallback);
+	/** A pending reset, the stack advanced by the step, the live modes evaluated and blended. */
+	bool BlendModes(const FLightCamsContext& Context, FLightCamsPose& OutPose);
+	/** The rig's solvers with the share of the modes that want them; none at a zero share. */
+	void Solve(const FLightCamsContext& Context, FLightCamsPose& InOutPose);
+	/** The base pose kept, the additives over it, the pole clamp. False on a non-finite pose. */
+	bool Present(const FLightCamsContext& Context, FLightCamsPose& Result, FLightCamsPose& OutPose);
+	/** A non-finite pose: the state restarts on the next step (warned once). Returns false. */
+	bool RejectNonFinite();
 };

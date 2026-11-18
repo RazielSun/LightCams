@@ -134,22 +134,56 @@ uint32 LightCamsValidationGeneration()
 	return LightCamsValidationCache::Generation;
 }
 
+namespace LightCamsValidationCache
+{
+	uint32 NextRevision(uint32 Revision)
+	{
+		return Revision + 1 == 0 ? 1 : Revision + 1;
+	}
+
+	void Mix(uint64& Key, uint64 Value)
+	{
+		Key = (Key ^ Value) * 1099511628211ull;
+	}
+}
+
 bool ULightCamsModeAsset::IsRuntimeValid() const
 {
-	if (ValidatedGeneration != LightCamsValidationCache::Generation)
+	if (ValidatedGeneration != LightCamsValidationCache::Generation || ValidatedRevision != Revision)
 	{
 		bValidatedResult = ValidateRuntime().bValid;
 		ValidatedGeneration = LightCamsValidationCache::Generation;
+		ValidatedRevision = Revision;
 	}
 	return bValidatedResult;
 }
 
+uint64 ULightCamsRigAsset::GetDependencyKey() const
+{
+	uint64 Key = 14695981039346656037ull;
+	LightCamsValidationCache::Mix(Key, Revision);
+	auto Add = [&Key](const ULightCamsModeAsset* Mode)
+	{
+		LightCamsValidationCache::Mix(Key, static_cast<uint64>(reinterpret_cast<UPTRINT>(Mode)));
+		LightCamsValidationCache::Mix(Key, Mode ? Mode->GetRevision() : 0u);
+	};
+	Add(DefaultMode);
+	for (const FLightCamsTransition& Transition : Transitions)
+	{
+		Add(Transition.From);
+		Add(Transition.To);
+	}
+	return Key;
+}
+
 bool ULightCamsRigAsset::IsRuntimeValid() const
 {
-	if (ValidatedGeneration != LightCamsValidationCache::Generation)
+	const uint64 Key = GetDependencyKey();
+	if (ValidatedGeneration != LightCamsValidationCache::Generation || ValidatedKey != Key)
 	{
 		bValidatedResult = ValidateRuntime().bValid;
 		ValidatedGeneration = LightCamsValidationCache::Generation;
+		ValidatedKey = Key;
 	}
 	return bValidatedResult;
 }
@@ -157,51 +191,50 @@ bool ULightCamsRigAsset::IsRuntimeValid() const
 void ULightCamsModeAsset::PostLoad()
 {
 	Super::PostLoad();
-	LightCamsInvalidateValidation();
+	MarkModified();
 }
 
 void ULightCamsRigAsset::PostLoad()
 {
 	Super::PostLoad();
-	LightCamsInvalidateValidation();
+	MarkModified();
 }
 
 void ULightCamsModeAsset::MarkModified()
 {
-	LightCamsInvalidateValidation();
+	Revision = LightCamsValidationCache::NextRevision(Revision);
 }
 
 void ULightCamsRigAsset::MarkModified()
 {
-	LightCamsInvalidateValidation();
+	Revision = LightCamsValidationCache::NextRevision(Revision);
 }
 
 #if WITH_EDITOR
 void ULightCamsModeAsset::PostEditChangeProperty(FPropertyChangedEvent& Event)
 {
 	Super::PostEditChangeProperty(Event);
-	LightCamsInvalidateValidation();
+	MarkModified();
 }
 
 void ULightCamsModeAsset::PostEditUndo()
 {
 	Super::PostEditUndo();
-	LightCamsInvalidateValidation();
+	MarkModified();
 }
 
 void ULightCamsRigAsset::PostEditChangeProperty(FPropertyChangedEvent& Event)
 {
 	Super::PostEditChangeProperty(Event);
-	LightCamsInvalidateValidation();
+	MarkModified();
 }
 
 void ULightCamsRigAsset::PostEditUndo()
 {
 	Super::PostEditUndo();
-	LightCamsInvalidateValidation();
+	MarkModified();
 }
 #endif
-
 FLightCamsValidationResult ULightCamsModeAsset::ValidateRuntime() const
 {
 	if (Stages.IsEmpty())

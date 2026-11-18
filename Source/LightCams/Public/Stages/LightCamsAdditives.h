@@ -33,7 +33,6 @@ struct LIGHTCAMS_API FLightCamsAdditive_ViewKick : public FLightCamsAdditive
 
 	virtual UScriptStruct* GetStateType() const override { return FLightCamsViewKickState::StaticStruct(); }
 	virtual FLightCamsValidationResult Validate() const override;
-	virtual void Reset(void* State) const override;
 	virtual void Apply(const FLightCamsContext& Context, void* State, FLightCamsPose& InOutPose) const override;
 	/** Takes LightCams.Event.ViewKick: Rotation in degrees. */
 	virtual bool HandleEvent(void* State, const FLightCamsEvent& Event) const override;
@@ -65,7 +64,6 @@ struct LIGHTCAMS_API FLightCamsAdditive_FovPunch : public FLightCamsAdditive
 
 	virtual UScriptStruct* GetStateType() const override { return FLightCamsFovPunchState::StaticStruct(); }
 	virtual FLightCamsValidationResult Validate() const override;
-	virtual void Reset(void* State) const override;
 	virtual void Apply(const FLightCamsContext& Context, void* State, FLightCamsPose& InOutPose) const override;
 	/** Takes LightCams.Event.FovPunch: Amount in degrees. */
 	virtual bool HandleEvent(void* State, const FLightCamsEvent& Event) const override;
@@ -111,7 +109,6 @@ struct LIGHTCAMS_API FLightCamsAdditive_Trauma : public FLightCamsAdditive
 
 	virtual UScriptStruct* GetStateType() const override { return FLightCamsTraumaState::StaticStruct(); }
 	virtual FLightCamsValidationResult Validate() const override;
-	virtual void Reset(void* State) const override;
 	virtual void Apply(const FLightCamsContext& Context, void* State, FLightCamsPose& InOutPose) const override;
 	/** Takes LightCams.Event.Trauma: Amount, 0..1, negative removes. */
 	virtual bool HandleEvent(void* State, const FLightCamsEvent& Event) const override;

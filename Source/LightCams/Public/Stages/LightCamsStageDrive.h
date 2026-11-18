@@ -79,7 +79,6 @@ struct LIGHTCAMS_API FLightCamsStage_Drive : public FLightCamsStage
 	/** By output: offsets and the arm before PivotDamping, lens outputs after Lens, view tilts anywhere. */
 	virtual ELightCamsStagePhase GetPhase() const override;
 	virtual FLightCamsValidationResult Validate() const override;
-	virtual void Reset(void* State) const override;
 	virtual void Evaluate(const FLightCamsContext& Context, void* State, FLightCamsPose& InOutPose) const override;
 
 	/** The curve's value for the current input, before smoothing. */
@@ -116,6 +115,5 @@ struct LIGHTCAMS_API FLightCamsStage_LookAhead : public FLightCamsStage
 	virtual ELightCamsStagePhase GetPhase() const override { return ELightCamsStagePhase::Offset; }
 	virtual int32 GetMaxCount() const override { return 1; }
 	virtual FLightCamsValidationResult Validate() const override;
-	virtual void Reset(void* State) const override;
 	virtual void Evaluate(const FLightCamsContext& Context, void* State, FLightCamsPose& InOutPose) const override;
 };

@@ -63,6 +63,10 @@ Each mode authors finite `PitchMin <= PitchMax` inside engine-safe bounds. Runti
 
 A narrowing bound can move control rotation by at most the authored per-frame rate, rather than jumping directly to the final limit. The Pivot stage clamps picture pitch to the same effective limits.
 
+The game's own limits on its camera manager stay the outer bound: the manager gets the mode's effective limits narrowed to them, never widened past them (a mode at the engine-safe ±89 under a template manager at [-70, 80] keeps [-70, 80]). Limits gameplay sets later become the new game limits. Only the manager of the controller the camera turns with steps limits and recentering, once per engine frame: a spectator's manager, or a second manager processing the same camera in that frame (a view shared in split screen), gets the game limits and no recentering step.
+
+Kicks and shakes add after the clamp but may not tip the final view over the pole: its pitch stays within ±89.9 (or within the base pose's own pitch when that is already beyond, such as a straight-down view).
+
 ## Base pose and additives
 
 `BasePose` is the post-collision pose before LightCams additives and engine shakes. `HasBasePose` becomes true only after successful evaluation and resets on rig replacement/end play. `TryGetBasePose(OutPose)` is the safe public seam; no caller keeps a reference across evaluation or rig replacement.
@@ -88,7 +92,7 @@ Order in shipped modes is fixed:
 
 | Part | Contract |
 |---|---|
-| Pivot | Set pose Pivot and Location from target eye pivot or authored socket: on the component named `SocketComponent`, else on the target description's `SocketSource` (a character's mesh). Rotation by `RotationSource`: `Control` (default) reads control rotation and clamps pitch; `Fixed` writes `FixedRotation`; `ActorYaw` writes its pitch and roll with the target's yaw plus its yaw. Invalid socket logs once and falls back to eye pivot. |
+| Pivot | Set pose Pivot and Location from target eye pivot or authored socket: on the component named `SocketComponent`, else on the target description's `SocketSource` (a character's mesh), offset by `SocketOffset` in the socket's own space (where a camera hung on the socket sits, turning with the bone). Rotation by `RotationSource`: `Control` (default) reads control rotation and clamps pitch; `Fixed` writes `FixedRotation`; `ActorYaw` writes its pitch and roll with the target's yaw plus its yaw. Invalid socket logs once and falls back to eye pivot. |
 | CrouchOffset | Blend accepted crouch eye-height delta at multiplier 5 and apply it to Pivot and Location. State is per mode. |
 | OrbitByPitch | Evaluate X/Y/Z `FRuntimeFloatCurve` by view pitch in pivot-rotation space. `bOffsetArmFromCapsuleCenter` subtracts the target CDO base-eye height from the arm endpoint only; it does not move the lag pivot. |
 | Shoulder | Add local lateral offset times the `LightCams.Param.Shoulder` parameter. The host smooths the value. |
@@ -99,7 +103,7 @@ Order in shipped modes is fixed:
 | FovPunch | Curve-shaped view-only FOV impulse. |
 | Trauma | View-only noise shake by decaying trauma, see Base pose and additives. |
 
-Every shipped stage except Drive, and the collision solver, has `GetMaxCount() == 1`. Authoring validation rejects a mode holding more stages of one type than that type's `GetMaxCount`; runtime validation does the same for a rig's solvers and additives. Zero allows any number.
+A node's state lives in the runtime's arena; `Reset` (a fresh push, `ResetCamera`, a teleport) restores the state type's defaults unless the node overrides it, and `GetState<T>` checks the declared state type. Every shipped stage except Drive, and the collision solver, has `GetMaxCount() == 1`. Authoring validation rejects a mode holding more stages of one type than that type's `GetMaxCount`; runtime validation does the same for a rig's solvers and additives. Zero allows any number.
 
 Each stage names its phase (`GetPhase`): Pivot (Pivot, CrouchOffset), Arm (OrbitByPitch, Shoulder, LookAt), Offset (LookAhead; Drive arm and offset outputs), Damping (PivotDamping), Lens (Lens), PostLens (Drive lens outputs), Any (Drive view tilts, project stages by default). `GetAuthoringWarnings` (shown as warnings by the editor's data validation, `ULightCamsScriptLibrary::GetModeWarnings` for scripts) names each stage that comes after a stage of a later phase; it never makes a mode invalid and nothing is reordered.
 
@@ -110,7 +114,7 @@ Optional stages (presets add them where noted):
 | Part | Contract |
 |---|---|
 | LookAhead | After the orbit and shoulder, before PivotDamping, at most one per authored mode. Moves Pivot and Location by the target's velocity times `Time` (horizontal only by default), clamped to `MaxDistance` and eased over `SmoothTime`; a fresh mode starts at the lead. |
-| LookAt | At most one per authored mode, after Pivot instead of the orbit. Places the camera at the context anchor (`ULightCamsComponent::SetAnchor`, e.g. a hint's camera point) and looks at the pivot plus `LookOffset`, slerped from the anchor's rotation by `FollowWeight`. Without an anchor it leaves the pose and warns once. |
+| LookAt | At most one per authored mode, after Pivot instead of the orbit. Places the camera at the context anchor and looks at the pivot plus `LookOffset`, slerped from the anchor's rotation by `FollowWeight`. The anchor is the one of the request that pushed the mode (`RequestMode(..., Anchor)`, a hint's camera point), for as long as the mode is live (blending out, held by `MinActiveTime`); a mode pushed without one reads the component's (`SetAnchor`). An anchor destroyed while the mode is live is held where it was last. Without any anchor it leaves the pose and warns once. |
 | Drive | Any number. Maps one input (`ViewPitch`, `GroundSpeed`, `Speed`, a `Param`) through a curve to one output (`FOVAdd`, `FOVScale`, `ArmScale`, `OffsetRight`, `OffsetUp`, `PitchOffset`, `OrthoWidthScale`, `LookOffsetUp` — centimetres above the pivot the view looks at, turned into pitch by the current arm length), eased over `SmoothTime`; a fresh mode starts at the value. Arm and offset outputs belong before PivotDamping, lens outputs after Lens (Lens writes the lens). A Param input names its parameter. |
 
 ## Target description
@@ -127,12 +131,13 @@ Attention runs on the same path and before `Recenter`: `LookAtPoint`/`LookAtActo
 
 ## Collision contract
 
-- Collision runs once after pose blending.
+- Collision runs once after pose blending, with the share of the picture the modes that want solvers own (`FLightCamsContext::SolverWeight`). Below a full share (a blend with a mode placed in the level, `bSolvers` off) steering and the soft distance mix in by the share and the hard main ray of the mixed pose applies whole: the camera never enters a wall during the blend. At a zero share nothing is swept; the solver state restarts when a mode that wants solvers comes back. A solver that does not apply the share itself (`AppliesSolverWeight` false) has its output mixed with its input by the runtime.
+- `bPawnsBlock` (off by default) lets pawn bodies that block the camera channel (vehicles, ragdolls) stop the camera; character capsules never do. The world sweeper goes again without a pass-through blocker (a few times at most), remembers such pawns for a second so the next frames need one query, and when the retries run out with one still in the way the ray counts as blocked there, never as free.
 - Safe location is recomputed from the target primitive/capsule and blended view line using the accepted closest-point/capsule-axis rule. Missing target/root collision skips solving and logs once.
 - Main ray is always enabled. Validation rejects collision config without it.
 - Every due ray makes one `SweepMultiByChannel` call on `ECC_Camera`.
-- The `IgnoreCameraCollision` actors are gathered by `ULightCamsCollisionCache` once per engine frame per world (again when the actor count changes); a tag added to an existing actor mid-frame counts from the next frame. Geometry that never blocks the camera is cheaper with an `ECC_Camera: Ignore` response than with the tag.
-- Filter the view target, every `APawn`, and actors tagged `IgnoreCameraCollision`; choose nearest remaining blocking hit. Ignored hits cannot hide geometry behind them.
+- The `IgnoreCameraCollision` actors are known to `ULightCamsCollisionCache`: the world is scanned once per world on first use (or after `Invalidate`); afterwards the list learns a tagged actor from the sweep that runs into it and drops actors that are gone or untagged once per frame. No frame pays for a scan of every actor. Geometry that never blocks the camera is cheaper with an `ECC_Camera: Ignore` response than with the tag.
+- Filter the view target, every `APawn`, and actors tagged `IgnoreCameraCollision`; choose nearest remaining blocking hit. Ignored hits cannot hide geometry behind them: a pawn whose blocking body is no capsule (ragdoll, vehicle) or a tagged actor that ended the multi-sweep makes the query go again without it, at most four queries per ray, each one counted.
 - Front-side `CameraBlockingVolume` handling is covered by a dedicated test; a host export must either keep it or fail rather than silently omit it.
 - Main ray determines hard push-in. It snaps inward to prevent clipping.
 - Predictive probes use authored yaw/pitch, radius, weight and frame interval. Probe state belongs to the rig runtime. A due probe may request soft push-in; pull-out interpolates over 0.15 s. Default soft push-in is 0.1 s.
@@ -166,28 +171,31 @@ Each camera evaluation resolves and prunes requests, pushes a changed winner, ev
 
 `OnRegister` registers the component with its world's `ULightCamsWorldSubsystem` (`OnUnregister` takes it out); world trauma, the pitch modifier's last-owner check and the console commands find the world's components there. `OnRegister` also creates the component-owned fallback and installs its rig when no valid configured rig exists. `SetRig` clears mode and rig arenas, live stack and base pose, preserves requester rows and parameters, and rebuilds state before the next winner is evaluated. `EndPlay` destroys runtime state once and drops requests, parameters and the world sweeper.
 
-Mode layouts map every authored config index to either an aligned state-arena slot or `INDEX_NONE` for a stateless config. Rig layouts do the same independently for solvers and additives. A warmed mode never allocates from LightCams during evaluation.
+Mode layouts map every authored config index to either an aligned state-arena slot or `INDEX_NONE` for a stateless config. Rig layouts do the same independently for solvers and additives. A warmed mode never allocates from LightCams during evaluation (`LightCams.Perf.WarmAllocations` counts every heap allocation of a warmed shipped rig with collision and additives).
 
-`GetCameraView` steps the pipeline at most once per engine frame (`GFrameCounter`): a second call in the same frame (split screen, a spectator, gameplay calling `CalcCamera`) returns the view of the first. `EvaluateViewNow` steps regardless; tests use it.
+`GetCameraView` steps the pipeline at most once per engine frame (`GFrameCounter`): a second call in the same frame (split screen, a spectator, gameplay calling `CalcCamera`) returns the view of the first. `EvaluateViewNow` steps regardless; tests use it. Outside a game world (the editor's camera preview, thumbnails) `GetCameraView` returns the authored camera's view and changes nothing on the component.
 
 ### Assets edited during play
 
-Each layout remembers what it was built for: every config's type and state type in order. When the validation generation changes (an edit in Details, `MarkModified`, the scripting library), or a config count no longer matches (an edit that forgot `MarkModified`), the next evaluation compares them with the assets before anything indexes state:
+Each layout remembers what it was built for: every config's type and state type in order. Every mode and rig has a revision that moves on with its own edits (an edit in Details, `MarkModified`, the scripting library and presets, a load); a rig's validity also follows the revisions of the modes it names. A runtime rechecks when the revision of its rig, of a mode in its cache or the global generation (`LightCamsInvalidateValidation`, for bulk changes) moved on, or when a config no longer matches its layout key (an edit that forgot `MarkModified`); an edit of an asset it does not use costs it nothing. Every entry point that touches node state checks first: the evaluation, `SendEvent` (kicks, trauma, project events sent from gameplay before the camera's update) and the reset. The check compares the layouts with the assets before anything indexes state:
 - same types: nothing is rebuilt, state survives (changed values take effect, springs keep moving);
 - added, removed or retyped stages: that mode's layout and arena are rebuilt and all its stages reset; the live stack and weights stay;
 - a mode that became invalid leaves the live stack and the cache (one warning), and the resolver picks what replaces it;
 - a rig that became invalid (an empty solver just added in Details) keeps its default mode but its solvers, additives and transitions sit out until it validates again (one warning); changed solvers or additives rebuild the rig layout and reset its state.
 
-A retype that keeps the count and skips `MarkModified` is not detected: code that edits assets in place announces it.
+A node whose config no longer matches its slot (emptied or retyped without `MarkModified`, between two checks) is skipped instead of reading another type's memory.
 
 Pivot damping integrates the pivot with the authored exponential damping step and rebuilds the arm from that pivot; rotation damping uses the corresponding quaternion step. Collision's hard ray snaps inward. Its soft probes blend inward over `BlendInTime` and pull out over `BlendOutTime`; default authored values are 0.1 s and 0.15 s. Pitch limits advance before `APlayerCameraManager::ProcessViewRotation`, at the rig's provisional `180°/s`, and the Pivot stage uses the current effective values.
 
 ## Target and output
 
-- `SetTarget(Actor)` makes stages frame another actor; null returns to the owner. Control rotation comes from the owner's controller, else the target's.
+- `SetTarget(Actor)` makes stages frame another actor; null returns to the owner. Control rotation comes from `SetControlRotation` while set (a camera actor, a cutscene or staging rig), else the owner's controller, else the target's; a pawn without a controller (a simulated proxy, a body after unpossess) gives its replicated aim, `GetBaseAimRotation`; a camera on any other actor holds the rotation it had at its first view. The camera's own output, with kicks and shakes, never feeds back.
+- `ResetCamera()` restarts the camera on the next view: stage and rig state (lag, springs, kicks, collision) start from the target, the blend stack collapses onto its top mode, the pitch limits snap; requests and parameters stay. The component does it by itself on a rising camera cut of the viewing manager (`SetGameCameraCutThisFrame`), after an engine frame without a view from it (another view target had the screen), and when the target moves farther than the rig's `TeleportDistance` (1000 cm; zero never) plus 1.5 times what its own velocity covers in that step (a fast vehicle through a hitch is no teleport).
+- A target that describes a non-finite place skips the step (the last view stays) and warns once; a non-finite pose from a stage, solver or additive restarts the state on the next step and warns once, instead of freezing the camera.
+- `GetAimViewPoint` is the base pose (no kicks, shakes or FOV punches) for gameplay aim. `ALightCamsPlayerCameraManager::GetCameraViewPoint` (`GetPlayerViewPoint`, AI sight) leaves the additives out of the cached view; an engine manager cannot, so aim code under one reads `GetAimViewPoint` or the replaced camera, which follows the base pose.
 - `SetDefaultRig(Rig)` is the constructor-safe way for native hosts to author the rig: no validation, no rebuild; `OnRegister` applies it like an authored rig.
 - A positive pose `OrthoWidth` writes an orthographic projection with that width into the view; zero leaves the component's projection settings.
-- The first time a component drives the view of a player camera manager that is not `ALightCamsPlayerCameraManager`, it adds a `ULightCamsPitchModifier` there. The engine runs modifiers before it clamps pitch, so the mode limits reach control rotation in any manager that calls the base `ProcessViewRotation`. Without an active LightCams component on the view target, the modifier restores the manager's limits from the moment it was added. When the last component driving that manager ends play, the modifier a component added is removed and the limits restored; one the host installed stays.
+- The first time a component drives the view of a player camera manager that is not `ALightCamsPlayerCameraManager`, it adds a `ULightCamsPitchModifier` there. The engine runs modifiers before it clamps pitch, so the mode limits reach control rotation in any manager that calls the base `ProcessViewRotation`. Without an active LightCams component on the view target, the modifier restores the game's limits once, on the transition away from LightCams, and then leaves them to the game (a vehicle's own limits work); limits the game sets meanwhile are the outer bound once LightCams is back. When the last component driving that manager ends play, the modifier a component added is removed and the limits restored; one the host installed stays.
 - `GetModeWeight(Tag, bExact)` is the summed blend contribution of live modes carrying the tag: what the picture owes them now, rising through a blend in. `IsModeActive` answers only for the top.
 - `SetRigAsync(SoftRig)` sets a loaded rig at once; otherwise it loads asynchronously and keeps the current rig (or fallback) meanwhile; a later `SetRig`/`SetRigAsync` cancels a pending load, a failed load logs and keeps the current rig. The `SoftRig` property is used from `OnRegister` when no `ConfiguredRig` is set.
 
@@ -207,12 +215,32 @@ without host code, and is the one seam host pawns use too.
   actor, that mimic starts from the view the player saw, aspect ratio included: under `AspectRatio_MaintainYFOV` the
   ratio scales the picture as the FOV does. With a rig the component keeps the copied camera's ratio; a host whose
   camera manager computed the view itself sets the ratio it used after `Adopt`.
-  Every other active camera on the actor is deactivated and becomes a view follower. Adopting again changes nothing
-  but the rig.
+  Every other active camera on the actor is deactivated and becomes a view follower; a spring arm it hangs on stops
+  ticking (tracing) meanwhile. Adopting again changes nothing but the rig.
+- Only local players get cameras (decision B1): a pawn is adopted while a local player's controller (a local controller with a `ULocalPlayer`, on every engine version) possesses it, and
+  in single player also while nobody does yet (BeginPlay before possession). A pawn a remote player or an AI controls,
+  or a networked pawn with no controller (a simulated proxy, a client's pawn before its controller replicates), is
+  remembered and adopted when a local player possesses it (the game instance's controller-changed event, else the next
+  tick); a remote player or an AI taking it over gives the cameras back. An adopted pawn that loses its controller
+  keeps the camera. On a dedicated server `Adopt` adopts and remembers nothing and returns null; it also returns null
+  while a pawn waits (`IsWaiting`). `IsAdopted` and `NumAdopted` count what is adopted now.
+- The adopted actor's cameras are watched (decision B4): a camera the game turns on meanwhile (`SetActive`: first or
+  third person, a seat) is switched off again and follows the view; a mimic rig copies it instead of the old camera;
+  it is logged once. `Release` turns on the camera the game turned on last instead of the original.
+- A mimic starts from the view a local player saw only when the manager had this actor as its view target at the
+  last tick, before it cached that view: on a respawn the cache still shows the previous pawn, so the camera is used.
 - `Release(Actor)` reactivates exactly the cameras Adopt switched off, at the relative transforms they had, removes
   them as followers, destroys an added component and deactivates an authored one that was inactive before.
 - `AdoptPlayers(Rig)` adopts every local player's pawn now and on every later tick, so respawns and possession
-  changes stay adopted until `ReleaseAll`. Pitch limits reach control rotation through `ULightCamsPitchModifier`.
+  changes stay adopted until `ReleaseAll`. The choice belongs to the game instance (`ULightCamsAdoptionTravel`): the
+  next world after a map change adopts its players again. Pitch limits reach control rotation through
+  `ULightCamsPitchModifier`.
+- Each actor is in one state (`ELightCamsAdoptionState`): Waiting (for a local player), Adopted, or Suspended.
+  `Suspend(Actor, By)` gives the actor its cameras back on behalf of By (a sequence that shows the pawn's own camera)
+  and keeps possession and `AdoptPlayers` from adopting it; it is adopted again, restarted at its view, when the last
+  suspender resumes (`Resume`) or is destroyed.
+- When a world ends, an adopted actor that seamless travel moved into the next world keeps its adoption: the next
+  world's subsystem takes over its row (and its camera watching). Everything else is released.
 - Only the camera `AActor::CalcCamera` picks is swapped. A pawn overriding `CalcCamera`, a camera manager computing
   the view itself (`UpdateViewTarget`) and gameplay writing to the old camera (ortho width, FOV) keep doing so. An
   adopted actor that is a local player's view target while its component makes no view for 30 frames is reported
@@ -231,7 +259,7 @@ target, else on the pawn).
   `BlendDistance` is zero), at `Priority`, over gameplay's value or else `OutsideValue`. Letting go clears the request
   and the overrides; gameplay's own values were never touched.
 - A camera no local player views any more, an unregistered hint and subsystem shutdown let go at once.
-- Optional: `Attention` (an actor) starts `LookAtActor` on the camera when the hint applies; `bAnchorCamera` makes the hint's `CameraPoint` component the camera's anchor while it applies (for `LookAt` modes) and clears it on letting go.
+- Optional: `Attention` (an actor) starts `LookAtActor` on the camera when the hint applies; `bAnchorCamera` makes the hint's `CameraPoint` the anchor of its mode request (for `LookAt` modes): the mode keeps it while it blends out or is held after the hint let go, and overlapping hints keep their own points. A hint without a mode lends the point to the component (`SetAnchor`) while it applies.
 - Overlapping hints request independently and the resolver decides; two hints overriding one parameter apply in
   priority order, the earlier applied one first at equal priority. Mode flicker is handled by the mode's
   `MinActiveTime`, border noise by the delays.

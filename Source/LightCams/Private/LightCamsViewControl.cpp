@@ -157,7 +157,7 @@ bool FLightCamsViewControl::ApplyRecenter(const FInputs& Inputs, float DeltaTime
 		return false;
 	}
 	FLightCamsTargetInfo Info;
-	LightCamsTarget::Describe(Inputs.Target, Info);
+	LightCamsTarget::Describe(Inputs.Target, Info, TargetLookup);
 	const double Speed = Info.Velocity.Size2D();
 	if (Speed < Recenter.MinSpeed || (Recenter.Target == ELightCamsRecenterTarget::Velocity && Speed <= UE_KINDA_SMALL_NUMBER))
 	{

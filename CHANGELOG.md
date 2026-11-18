@@ -1,22 +1,109 @@
 # Changelog
 
+## 0.6.0 — unreleased
+
+Review fixes of 2026-11-18 (`reviews/2026-11-18/review_LightCams.md` LCR-*, `review_Compat.md` XR-12/XR-14).
+
+Behaviour
+- LCR-1 the anchor belongs to the request: `RequestMode(Requester, Mode, Priority, Anchor)`; the live entry keeps it
+  while its mode blends out or `MinActiveTime` holds it, so leaving a hint no longer drops a Fixed camera into the
+  character's head, and overlapping hints keep their own camera points. Hints pass their `CameraPoint` that way (a hint
+  without a mode still lends it with `SetAnchor`). LookAt holds the last place of an anchor destroyed while its mode is
+  live. `GetAnchor` returns what the top mode reads.
+- LCR-3 every runtime entry that touches node state checks the layouts first (`EnsureLayoutsCurrent`): `SendEvent`,
+  `AddViewKick`, `AddFovPunch`, `AddTrauma` as well as `Evaluate`. The check compares each config's type and state
+  type (a retype without `MarkModified` is caught too), and a node whose config does not match its slot is skipped.
+- LCR-2 `ULightCamsPitchModifier` restores the game's limits once, on the transition away from LightCams, and then
+  leaves them to the game (a vehicle's own limits work and bound the mode when LightCams is back).
+- LCR-4 `GetCameraView` outside a game world (editor camera preview, thumbnails) returns the authored view and changes
+  nothing on the placed component.
+- LCR-5 (K4) solver share: solvers get `FLightCamsContext::SolverWeight`; the collision solver mixes its steering and
+  soft distance by it and applies the hard main ray of the mixed pose whole (`AppliesSolverWeight`), so a blend with a
+  level camera never enters a wall. At a zero share nothing is swept and the solver state restarts when a mode with
+  solvers comes back.
+- LCR-8 the world sweeper remembers pass-through pawns for a second (one query per frame behind a vehicle), and when
+  its retries run out with a blocker still in the way the ray counts as blocked there, not free. Collision
+  `bPawnsBlock` lets pawn bodies (vehicles, ragdolls) stop the camera.
+- LCR-9 per-asset revisions: `MarkModified`, editor edits, presets and loads move only the edited asset's revision; a
+  rig follows the revisions of the modes it names; a runtime rechecks only when its rig or a cached mode changed (or the
+  global `LightCamsInvalidateValidation`). `FLightCamsRuntimeCounters::LayoutRefreshes`.
+- LCR-10 the teleport check allows the target's own velocity over the step (times 1.5): a fast vehicle through a
+  hitch is no longer taken for a teleport.
+- LCR-13 `AdoptPlayers` is the game instance's (`ULightCamsAdoptionTravel`): the next world after a map change adopts
+  its players again; an adopted actor carried by seamless travel keeps its adoption in the next world.
+- XR-12 `ULightCamsAdoptionSubsystem::Suspend/Resume(Actor, By)`: a sequence that shows the pawn's own camera gets it
+  back for its length; a cut to a sequence camera needs nothing (pinned by specs, also in PIE).
+- 5.6: adoption, hints and seen views count only controllers with a `ULocalPlayer` as local players (5.6 calls every
+  standalone controller local; `OnlyALocalPlayersPawnIsAdoptedAndPossessionMovesIt` failed on FirstPerson56).
+
+Performance
+- LCR-6 no allocation in the collision `Solve` (an `FString` per frame); `LightCams.Perf.WarmAllocations` counts every
+  heap allocation of a warmed shipped rig: 4000 in 2000 evaluations before, 0 after.
+- LCR-7 a target's provider and mesh are looked up once (`FLightCamsTargetLookup`), not on every description; a second
+  `GetCameraView` in a frame no longer copies whole views (post-process settings) and the component no longer turns
+  toward control rotation before the pose places it.
+
+Structure
+- LCR-11 `FLightCamsNode::Reset` restores the state type's defaults by default (a new stateful node needs no Reset);
+  `GetState<T>` checks the type. Trivial Reset overrides removed.
+- LCR-12 `LightCamsRuntime.h` split into `LightCamsTypes.h`, `LightCamsNodes.h`, `LightCamsAssets.h` and the runtime
+  (it still includes them all); `Evaluate` in steps (`PrepareStep`, `SelectTop`, `BlendModes`, `Solve`, `Present`);
+  `ApplyRecenter` and the component's `AdvancePitchLimits` are protected (only `ProcessViewRotation` steps them).
+- Adoption is an explicit state machine (`ELightCamsAdoptionState`: Waiting, Adopted, Suspended) with the undo record
+  (`FLightCamsAdoptionRow::FApplied`) instead of six flags.
+- `docs/integration.md`: aim through `GetAimViewPoint` (LCR-15), cutscenes, level cameras, travel, VR status (LCR-14).
+- Host specs pin AniMantis off (`LightCamsHostMode.h`, `-LightCamsHostAniMantis` for the other mode; XR-14).
 ## 0.5.0 — unreleased
 
-Toward the follow camera described in J. Gregory, T. McIntosh, "The Cameras of Uncharted 3" (2011).
+Toward the Uncharted 3 follow camera (`LightCams-vs-Uncharted3.md`, variants in `LightCams-0.5-variants.md`).
+
+Risk round 2026-11-17 (`Plugins-Architecture-Risks.md` R8, R9, R20-R23 and the small items; decisions B1, B4)
+- R8 rotation source: without a controller the stages read the pawn's replicated aim (`GetBaseAimRotation`), not the
+  camera's last output, which carried kicks and shakes into the next frame (a simulated proxy's view drifted to the
+  pole). `SetControlRotation`/`ClearControlRotation` give a rig without a pawn (camera actor, cutscene or staging
+  camera) its rotation; otherwise such a rig holds the rotation of its first view.
+- R9/B1 adoption only for local players: a pawn is adopted while a local player controls it (in single player also
+  before its first possession), remembered and adopted on possession otherwise, given back when a remote player or an
+  AI takes it over; nothing on a dedicated server (`Adopt` returns null). `IsWaiting`. Host pawns that kept the
+  component `Adopt` returned now look it up when they use it.
+- R20/B4: the adopted actor's cameras are watched; one the game turns on (`SetActive`) is switched off again and
+  follows the view (a mimic copies it), `Release` turns on the one the game chose last. A replaced camera's spring arm
+  stops ticking while adopted.
+- R22 `ResetCamera()`; automatic restart on a rising camera cut (`SetGameCameraCutThisFrame`), after a frame without
+  a view from the camera, and when the target jumps farther than the rig's `TeleportDistance` (1000 cm). The Orbit and
+  Overhead presets bound the lag trail (`LagMaxDistance`, 300 cm; it was unbounded).
+- R23: a target describing a non-finite place skips the step; a non-finite pose restarts the state on the next step;
+  both warn once (the camera froze for good).
+- R21: `ULightCamsCollisionCache` scans the world once and then learns tagged actors from hits (it scanned every
+  actor every frame). A pawn whose body is no capsule (ragdoll, vehicle), or a tagged actor, that ended a multi-sweep
+  no longer hides the wall behind it: the query goes again without it (at most four).
+- Pitch: kicks and shakes no longer tip the view over the pole (pitch 109 seen); the game's own manager limits stay
+  the outer bound of a mode's limits; only the manager of the controller the camera turns with steps recentering, once
+  per frame (two managers on one camera recentered twice as fast).
+- `ALightCamsPlayerCameraManager::GetCameraViewPoint` (aim, AI sight) leaves the additives out; `GetAimViewPoint`
+  for code under an engine manager.
+- Respawn: a mimic built in the frame of a possession no longer copies the previous pawn's cached view (4 km arm).
+  Without a view a player saw, the mimic starts from the camera's own `GetCameraView`, not its transform: Lyra's
+  camera keeps a stale transform until it makes a view (a 43 m arm on a fresh hero).
+- Pivot `SocketOffset` (Head preset field, set by the mimic): a camera's place on the socket in the socket's space,
+  turning with the bone like the template camera. FirstPersonGame's Shooter view moved the arms 2 cm more in view than
+  the template with the view-space offset.
+- Specs `LightCams.Net.*` (listen server, dedicated server, split screen, lifecycle on the host's own game mode),
+  `LightCams.Robustness.*`, new rows in `LightCams.Adoption`, `LightCams.World.Sweeper`, `LightCams.Presets`.
 
 Runtime
 - Collision steering: when the main ray is blocked the arm and view turn toward the side whose probes are freer
   (`SteerYawMax`, `SteerPitchMax`, speeds, blocked by `LightCams.Param.Combat`); picture only.
-- Steering fix (shake at edges and uneven curved walls with a third-person rig): it chased its own probes, so the main
+- Steering fix (shake at edges and uneven curved walls with `DA_LC_TP_Rig`): it chased its own probes, so the main
   ray flipped between blocked and free every few frames, the view turned against the player's turn and held a turn
   while any probe touched a wall. Now a turn picks its side once from the unsteered pose, grows only while the shown
   ray is blocked and the player is not turning, gives up when it made the view worse, and goes back once an extra
   unsteered main ray has been free for `SteerReturnDelay` (0.25 s), easing out. Steering also waits
   `SteerInputCooldown` (1 s) after the player's last view turn, and returns in that window only the way the player
-  turned: pauses between stick nudges pulled the view back up to `SteerYawMax`. Specs `LightCams.Collision.Jitter`.
+  turned: pauses between stick nudges pulled the view back up to `SteerYawMax`. Specs `LightCams.CollisionJitter`.
 - `lightcams.LogCollision 1`: one log line per frame from every collision solver.
 
-Correctness (from an architecture review of 0.4)
+Correctness (architecture review `LightCams-0.5-architecture-review.md`, plan `LightCams-0.5-refactor-plan.md`)
 - Assets edited during play: adding, removing or retyping a stage, solver or additive of a mode or rig in use indexed
   state of another type (an assert, or a corrupted heap with the collision solver). Layouts now remember the config and
   state types they were built for and are rebuilt when the validation generation changes or a count no longer
@@ -73,7 +160,7 @@ Simpler structure (no behavior change)
   the unsteered main ray), distance (hard snap, spring or timed blends) and steering (the player's turns, then side,
   growth, give-up and return). Spec `LightCams.Collision.Golden` pins a scripted pass to the value recorded before.
 - The module source is split: `LightCamsDiagnostics.cpp` (stats, cvars, ShowDebug, Dump), `LightCamsConsole.cpp`
-  (commands). Specs `LightCams.Events`, `LightCams.Events.FindForPlayer`, `LightCams.Events.SameViewControl`.
+  (commands). Specs `LightCams.Events`, `LightCams.Component.FindForPlayer`, `LightCams.Manager.SameViewControl`.
 - Collision spring: `SpringFrequency` (times `LightCams.Param.CollisionStiffness`) moves the camera in and out by a
   critically damped spring; the hard main ray still snaps.
 - `ELightCamsBlendSpace::AimPoint` on modes and transition rows: the screen centre travels straight between the two

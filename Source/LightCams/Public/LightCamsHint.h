@@ -57,7 +57,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Hint", meta=(ClampMin=0)) float AttentionSpeed = 90.0f;
 	/** Seconds the view keeps turning toward Attention; zero stops once it faces it. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Hint", meta=(ClampMin=0)) float AttentionDuration = 0.0f;
-	/** While the hint applies, CameraPoint is the camera's anchor: a LookAt Mode places the camera there. */
+	/**
+	 * CameraPoint is the anchor of the hint's Mode request: a LookAt Mode places the camera there for as long as the
+	 * mode is live, also while it blends out or its MinActiveTime holds it after the target left. Without a Mode the
+	 * point is lent to the component (SetAnchor) while the hint applies.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Hint") bool bAnchorCamera = false;
 
 	UBoxComponent* GetArea() const { return Area; }

@@ -61,6 +61,11 @@ struct LIGHTCAMS_API FLightCamsSolver_Collision : public FLightCamsSolver
 	UPROPERTY(EditAnywhere, Category="Collision") float BlendInTime = 0.1f;
 	UPROPERTY(EditAnywhere, Category="Collision") float BlendOutTime = 0.15f;
 	/**
+	 * Pawns whose bodies block the camera channel (vehicles, large creatures, ragdolls) push the camera in like walls.
+	 * Off (default): the camera sees through every pawn; character capsules never block either way.
+	 */
+	UPROPERTY(EditAnywhere, Category="Collision") bool bPawnsBlock = false;
+	/**
 	 * Natural frequency (rad/s) of a critically damped spring that moves the camera in (soft probes) and out instead of
 	 * the timed blends; the hard main-ray push stays instant. Multiplied by LightCams.Param.CollisionStiffness. Zero
 	 * keeps the timed blends.
@@ -94,6 +99,11 @@ struct LIGHTCAMS_API FLightCamsSolver_Collision : public FLightCamsSolver
 	virtual int32 GetMaxCount() const override { return 1; }
 	virtual FLightCamsValidationResult Validate() const override;
 	virtual void Reset(void* State) const override;
+	/**
+	 * Below a full solver share (a blend with a level camera) the steering and the soft distance mix in by the share,
+	 * while the hard main ray of the mixed pose applies whole: the camera never enters a wall during the blend.
+	 */
 	virtual void Solve(const FLightCamsContext& Context, void* State, FLightCamsPose& InOutPose) const override;
+	virtual bool AppliesSolverWeight() const override { return true; }
 	bool IsValidConfig() const;
 };

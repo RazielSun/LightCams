@@ -284,7 +284,7 @@ namespace FLightCamsCollisionJitterSpecPrivate
 
 using namespace FLightCamsCollisionJitterSpecPrivate;
 
-TEST_CLASS_WITH_FLAGS(FLightCamsCollisionJitterSpec, "LightCams.Collision.Jitter",
+TEST_CLASS_WITH_FLAGS(FLightCamsCollisionJitterSpec, "LightCams.CollisionJitter",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 {
 	TEST_METHOD(StillCameraNeverMovesNearWalls)
@@ -339,7 +339,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsCollisionJitterSpec, "LightCams.Collision.Jitter
 					Sum.Pops += Stats.Pops;
 					Sum.MaxAccel = FMath::Max(Sum.MaxAccel, Stats.MaxAccel);
 				}
-				UE_LOG(LogTemp, Display, TEXT("LightCams.Collision.Jitter %-26s %-18s pops %4d max jerk %6.2f cm"), Scene.Name, Case.Name, Sum.Pops, Sum.MaxAccel);
+				UE_LOG(LogTemp, Display, TEXT("LightCams.CollisionJitter %-26s %-18s pops %4d max jerk %6.2f cm"), Scene.Name, Case.Name, Sum.Pops, Sum.MaxAccel);
 			}
 		}
 	}

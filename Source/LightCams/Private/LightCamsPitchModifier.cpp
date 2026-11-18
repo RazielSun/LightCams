@@ -17,11 +17,19 @@ void ULightCamsPitchModifier::AddedToCamera(APlayerCameraManager* Camera)
 
 void ULightCamsPitchModifier::RestoreLimits()
 {
-	if (APlayerCameraManager* Manager = CameraOwner)
+	// Only on the transition away from LightCams: once the game's limits are back, they are the game's to change (a
+	// vehicle's own limits while its actor is the view target) and this modifier keeps its hands off them.
+	APlayerCameraManager* Manager = CameraOwner;
+	if (!Manager || !bWroteLimits)
 	{
-		Manager->ViewPitchMin = OriginalPitchMin;
-		Manager->ViewPitchMax = OriginalPitchMax;
+		return;
 	}
+	// Gameplay may have changed them since this modifier wrote them last; those stay.
+	if (Manager->ViewPitchMin != WrittenPitchMin) { OriginalPitchMin = Manager->ViewPitchMin; }
+	if (Manager->ViewPitchMax != WrittenPitchMax) { OriginalPitchMax = Manager->ViewPitchMax; }
+	Manager->ViewPitchMin = OriginalPitchMin;
+	Manager->ViewPitchMax = OriginalPitchMax;
+	bWroteLimits = false;
 }
 
 bool ULightCamsPitchModifier::ProcessViewRotation(AActor* ViewTarget, float DeltaTime, FRotator& OutViewRotation, FRotator& OutDeltaRot)
@@ -31,9 +39,24 @@ bool ULightCamsPitchModifier::ProcessViewRotation(AActor* ViewTarget, float Delt
 	{
 		return false;
 	}
+	// Limits gameplay changed since this modifier last wrote them are the game's new limits; while it did not write
+	// them (no LightCams view target), the manager's limits are the game's.
+	if (bWroteLimits)
+	{
+		if (Manager->ViewPitchMin != WrittenPitchMin) { OriginalPitchMin = Manager->ViewPitchMin; }
+		if (Manager->ViewPitchMax != WrittenPitchMax) { OriginalPitchMax = Manager->ViewPitchMax; }
+	}
+	else
+	{
+		OriginalPitchMin = Manager->ViewPitchMin;
+		OriginalPitchMax = Manager->ViewPitchMax;
+	}
 	if (ULightCamsComponent* LightCams = ULightCamsComponent::FindActive(ViewTarget))
 	{
-		LightCams->ProcessViewRotation(*Manager, DeltaTime, OutViewRotation, OutDeltaRot);
+		LightCams->ProcessViewRotation(*Manager, DeltaTime, OutViewRotation, OutDeltaRot, FLightCamsPitchLimits{ OriginalPitchMin, OriginalPitchMax });
+		WrittenPitchMin = Manager->ViewPitchMin;
+		WrittenPitchMax = Manager->ViewPitchMax;
+		bWroteLimits = true;
 	}
 	else
 	{

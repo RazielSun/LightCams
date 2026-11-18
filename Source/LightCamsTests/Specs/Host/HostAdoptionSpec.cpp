@@ -13,6 +13,7 @@
 #include "GameMapsSettings.h"
 #include "LightCamsAdoption.h"
 #include "LightCamsComponent.h"
+#include "Support/LightCamsHostMode.h"
 #include "Misc/CommandLine.h"
 #include "Misc/PackageName.h"
 #include "Misc/Parse.h"
@@ -58,8 +59,17 @@ TEST_CLASS_WITH_FLAGS(FLightCamsHostAdoptionSpec, "LightCamsHost.Adoption",
 	float AspectBefore = 0.0f;
 	bool bMimic = false;
 
+	FLightCamsHostAniMantisMode AniMantisMode;
+
+	AFTER_EACH()
+	{
+		AniMantisMode.Restore();
+	}
+
 	BEFORE_EACH()
 	{
+		AniMantisMode.Pin();
+		AddInfo(FString::Printf(TEXT("characters run on the %s"), FLightCamsHostAniMantisMode::Describe()));
 		const FString Map = HostMap();
 		ASSERT_THAT(IsTrue(FPackageName::DoesPackageExist(Map)));
 		// Host Blueprints can log runtime errors that are not about the camera, e.g. Niagara under -nullrhi.
@@ -84,7 +94,8 @@ TEST_CLASS_WITH_FLAGS(FLightCamsHostAdoptionSpec, "LightCamsHost.Adoption",
 				TInlineComponentArray<UCameraComponent*> Cameras(Pawn.Get());
 				for (UCameraComponent* Camera : Cameras)
 				{
-					if (Camera->IsActive()) Replaced.Add(Camera);
+					// A LightCams camera already there (a host that adopts its pawn itself) is not one adoption replaces.
+					if (Camera->IsActive() && !Camera->IsA<ULightCamsComponent>()) Replaced.Add(Camera);
 				}
 				const APlayerCameraManager* Before = Spawner->GetWorld().GetFirstPlayerController()->PlayerCameraManager;
 				ViewBefore = Before->GetCameraLocation() - Pawn->GetActorLocation();

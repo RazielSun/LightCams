@@ -39,6 +39,9 @@ struct LIGHTCAMS_API FLightCamsStage_Pivot : public FLightCamsStage
 	/** Name of the target's component that has SocketName, such as a first-person arms mesh the template camera hung on
 	 *  ("First Person Mesh"). None: the component the target description names (a character's mesh). */
 	UPROPERTY(EditAnywhere, Category="Pivot") FName SocketComponent = NAME_None;
+	/** Offset in the socket's own space, as a camera hung on the socket sits at its relative location: it turns with the
+	 *  bone (head bob, aim offset) the way that camera does. */
+	UPROPERTY(EditAnywhere, Category="Pivot") FVector SocketOffset = FVector::ZeroVector;
 	UPROPERTY(EditAnywhere, Category="Pivot") ELightCamsRotationSource RotationSource = ELightCamsRotationSource::Control;
 	/** Fixed: the world rotation. ActorYaw: pitch and roll, and yaw as an offset from the target's yaw. */
 	UPROPERTY(EditAnywhere, Category="Pivot", meta=(EditCondition="RotationSource!=ELightCamsRotationSource::Control"))
@@ -47,6 +50,11 @@ struct LIGHTCAMS_API FLightCamsStage_Pivot : public FLightCamsStage
 	virtual FLightCamsValidationResult Validate() const override;
 
 	virtual UScriptStruct* GetStateType() const override { return FLightCamsPivotState::StaticStruct(); }
+	/** Forgets the socket component it found; the missing-socket warning stays once per mode. */
+	virtual void Reset(void* State) const override
+	{
+		if (FLightCamsPivotState* Typed = GetState<FLightCamsPivotState>(State)) { Typed->SocketSource.Reset(); }
+	}
 	virtual ELightCamsStagePhase GetPhase() const override { return ELightCamsStagePhase::Pivot; }
 	virtual int32 GetMaxCount() const override { return 1; }
 	virtual void Evaluate(const FLightCamsContext& Context, void* State, FLightCamsPose& InOutPose) const override;
@@ -77,7 +85,6 @@ struct LIGHTCAMS_API FLightCamsStage_CrouchOffset : public FLightCamsStage
 	virtual ELightCamsStagePhase GetPhase() const override { return ELightCamsStagePhase::Pivot; }
 	virtual int32 GetMaxCount() const override { return 1; }
 	virtual FLightCamsValidationResult Validate() const override;
-	virtual void Reset(void* State) const override;
 	virtual void Evaluate(const FLightCamsContext& Context, void* State, FLightCamsPose& InOutPose) const override;
 };
 

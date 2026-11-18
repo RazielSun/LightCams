@@ -34,13 +34,13 @@ namespace FLightCamsStagePivotPrivate
 		return Found;
 	}
 
-	bool TryGetSocketPivot(const USceneComponent* Source, FName Socket, FVector& Out)
+	bool TryGetSocketPivot(const USceneComponent* Source, FName Socket, const FVector& Offset, FVector& Out)
 	{
 		if (!Source || !Source->DoesSocketExist(Socket))
 		{
 			return false;
 		}
-		Out = Source->GetSocketLocation(Socket);
+		Out = Offset.IsZero() ? Source->GetSocketLocation(Socket) : Source->GetSocketTransform(Socket).TransformPosition(Offset);
 		return true;
 	}
 
@@ -55,7 +55,7 @@ using namespace FLightCamsStagePivotPrivate;
 
 void FLightCamsStage_Pivot::Evaluate(const FLightCamsContext& Context, void* State, FLightCamsPose& Pose) const
 {
-	FLightCamsPivotState* Typed = static_cast<FLightCamsPivotState*>(State);
+	FLightCamsPivotState* Typed = GetState<FLightCamsPivotState>(State);
 	const AActor* Target = Context.Target.Get();
 	FLightCamsTargetInfo Scratch;
 	const FLightCamsTargetInfo& Info = LightCamsTarget::Get(Context, Scratch);
@@ -64,7 +64,7 @@ void FLightCamsStage_Pivot::Evaluate(const FLightCamsContext& Context, void* Sta
 	if (!SocketName.IsNone())
 	{
 		const USceneComponent* Source = FindSocketSource(Info, Target, SocketComponent, Typed);
-		bHaveSocket = TryGetSocketPivot(Source, SocketName, Pivot);
+		bHaveSocket = TryGetSocketPivot(Source, SocketName, SocketOffset, Pivot);
 		if (!bHaveSocket && Typed && !Typed->bWarnedSocket)
 		{
 			Typed->bWarnedSocket = true;
@@ -94,7 +94,7 @@ void FLightCamsStage_Pivot::Evaluate(const FLightCamsContext& Context, void* Sta
 
 FLightCamsValidationResult FLightCamsStage_Pivot::Validate() const
 {
-	return !FixedRotation.ContainsNaN() && FMath::Abs(FixedRotation.Pitch) <= 90.0
+	return !FixedRotation.ContainsNaN() && FMath::Abs(FixedRotation.Pitch) <= 90.0 && !SocketOffset.ContainsNaN()
 		? FLightCamsValidationResult::Valid()
 		: FLightCamsValidationResult::Invalid(TEXT("Pivot fixed rotation is invalid"));
 }
@@ -106,14 +106,9 @@ FLightCamsValidationResult FLightCamsStage_CrouchOffset::Validate() const
 		: FLightCamsValidationResult::Invalid(TEXT("CrouchOffset blend multiplier is invalid"));
 }
 
-void FLightCamsStage_CrouchOffset::Reset(void* State) const
-{
-	*static_cast<FLightCamsCrouchState*>(State) = FLightCamsCrouchState();
-}
-
 void FLightCamsStage_CrouchOffset::Evaluate(const FLightCamsContext& Context, void* State, FLightCamsPose& Pose) const
 {
-	FLightCamsCrouchState& Crouch = *static_cast<FLightCamsCrouchState*>(State);
+	FLightCamsCrouchState& Crouch = *GetState<FLightCamsCrouchState>(State);
 	if (Context.DeltaTime > 0.0f)
 	{
 		FLightCamsTargetInfo Scratch;

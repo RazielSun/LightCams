@@ -5,6 +5,7 @@
 #include "CQTest.h"
 #include "Components/ActorTestSpawner.h"
 #include "GameFramework/Pawn.h"
+#include "LightCamsAdditives.h"
 #include "Support/LightCamsTestHelpers.h"
 
 namespace FLightCamsLayoutEditsSpecPrivate
@@ -121,6 +122,55 @@ TEST_CLASS_WITH_FLAGS(FLightCamsLayoutEditsSpec, "LightCams.Runtime.LayoutFollow
 		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(Fixture.Pose.Location.Y, 5.0)));
 	}
 
+	/** LCR-3: an event sent between a rig edit and the next evaluation reaches the new additive, not the old one's state. */
+	TEST_METHOD(AnEventAfterARetypedAdditiveReachesTheNewType)
+	{
+		FFixture Fixture;
+		Fixture.Rig->Additives.Add(TInstancedStruct<FLightCamsAdditive>::Make<FLightCamsAdditive_ViewKick>());
+		Fixture.Rig->MarkModified();
+		ASSERT_THAT(IsTrue(Fixture.Frame()));
+		Fixture.Rig->Additives[0] = TInstancedStruct<FLightCamsAdditive>::Make<FLightCamsAdditive_Trauma>();
+		Fixture.Rig->MarkModified();
+		// Gameplay's tick runs before the camera's: the hit lands before the runtime evaluates again.
+		ASSERT_THAT(IsTrue(Fixture.Runtime.AddTrauma(1.0f)));
+		double Shake = 0.0;
+		for (int32 Frame = 0; Frame < 10; ++Frame)
+		{
+			ASSERT_THAT(IsTrue(Fixture.Frame()));
+			Shake = FMath::Max(Shake, FMath::Abs(Fixture.Pose.Rotation.Pitch) + FMath::Abs(Fixture.Pose.Rotation.Yaw));
+		}
+		ASSERT_THAT(IsTrue(Shake > 0.01, TEXT("the trauma sent before the evaluation was lost")));
+	}
+
+	/** LCR-3: a retype nobody announced (no MarkModified) is caught before the event touches any state. */
+	TEST_METHOD(AnEventAfterAnUnannouncedRetypeIsSafe)
+	{
+		FFixture Fixture;
+		Fixture.Rig->Additives.Add(TInstancedStruct<FLightCamsAdditive>::Make<FLightCamsAdditive_ViewKick>());
+		Fixture.Rig->MarkModified();
+		ASSERT_THAT(IsTrue(Fixture.Frame()));
+		Fixture.Rig->Additives[0] = TInstancedStruct<FLightCamsAdditive>::Make<FLightCamsAdditive_Trauma>();
+		ASSERT_THAT(IsTrue(Fixture.Runtime.AddTrauma(1.0f)));
+		// The trauma went into a trauma state, not into the kick's spring.
+		ASSERT_THAT(AreEqual(static_cast<int32>(sizeof(FLightCamsTraumaState)), Fixture.Memory().RigArenaBytes));
+		ASSERT_THAT(IsFalse(Fixture.Runtime.AddViewKick(FRotator(5.0, 0.0, 0.0))));
+		ASSERT_THAT(IsTrue(Fixture.Frame()));
+	}
+
+	/** LCR-3: an additive reset to None between frames turns the rig off for events too, instead of a failed check. */
+	TEST_METHOD(AnEventAfterAnEmptiedAdditiveIsRefused)
+	{
+		FFixture Fixture;
+		Fixture.Rig->Additives.Add(TInstancedStruct<FLightCamsAdditive>::Make<FLightCamsAdditive_ViewKick>());
+		Fixture.Rig->MarkModified();
+		ASSERT_THAT(IsTrue(Fixture.Frame()));
+		Fixture.Rig->Additives[0].Reset();
+		Fixture.Rig->MarkModified();
+		TestRunner->AddExpectedMessage(TEXT("became invalid while in use"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
+		ASSERT_THAT(IsFalse(Fixture.Runtime.AddViewKick(FRotator(5.0, 0.0, 0.0))));
+		ASSERT_THAT(IsTrue(Fixture.Frame()));
+	}
+
 	TEST_METHOD(AModeThatBecomesInvalidLeavesTheStack)
 	{
 		FFixture Fixture;
@@ -138,7 +188,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsLayoutEditsSpec, "LightCams.Runtime.LayoutFollow
 	}
 };
 
-TEST_CLASS_WITH_FLAGS(FLightCamsFrameGuardSpec, "LightCams.Runtime.OneViewPerFrame",
+TEST_CLASS_WITH_FLAGS(FLightCamsFrameGuardSpec, "LightCams.Component.OneViewPerFrame",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 {
 	TEST_METHOD(ASecondCallInTheSameFrameReturnsTheSameViewWithoutAStep)

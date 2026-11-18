@@ -10,6 +10,7 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "LightCamsComponent.h"
+#include "LightCamsPlayers.h"
 
 ALightCamsHint::ALightCamsHint()
 {
@@ -94,11 +95,10 @@ void ULightCamsHintSubsystem::LetGo(FState& State)
 	ULightCamsComponent* Component = State.Component.Get();
 	if (State.bApplied && Hint && Component)
 	{
+		// The mode keeps the camera point it was requested with while it blends out or its MinActiveTime holds it.
 		Component->ClearRequest(Hint);
-		if (Hint->bAnchorCamera)
-		{
-			Component->ClearAnchor(Hint->GetCameraPoint());
-		}
+		// A hint without a mode lent its point to the component (for gameplay's own LookAt mode): it takes it back.
+		Component->ClearAnchor(Hint->GetCameraPoint());
 		// Gameplay's own values were never touched, so letting go only takes the hint's overrides away.
 		Component->ClearParamOverrides(Hint);
 	}
@@ -150,13 +150,15 @@ void ULightCamsHintSubsystem::UpdateCamera(ULightCamsComponent& Component, float
 		if (!State->bApplied && Depth >= 0.0f && State->Inside >= Hint->EnterDelay)
 		{
 			State->bApplied = true;
-			if (Hint->bAnchorCamera)
-			{
-				Component.SetAnchor(Hint->GetCameraPoint());
-			}
+			USceneComponent* Point = Hint->bAnchorCamera ? Hint->GetCameraPoint() : nullptr;
 			if (Hint->Mode)
 			{
-				Component.RequestMode(Hint, Hint->Mode, Hint->Priority);
+				// The camera point goes with the request: overlapping hints each keep their own.
+				Component.RequestMode(Hint, Hint->Mode, Hint->Priority, Point);
+			}
+			else if (Point)
+			{
+				Component.SetAnchor(Point);
 			}
 			if (Hint->Attention)
 			{
@@ -218,7 +220,7 @@ void ULightCamsHintSubsystem::Tick(float DeltaTime)
 	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
 	{
 		const APlayerController* Controller = It->Get();
-		if (!Controller || !Controller->IsLocalController())
+		if (!LightCamsPlayers::IsLocalPlayer(Controller))
 		{
 			continue;
 		}

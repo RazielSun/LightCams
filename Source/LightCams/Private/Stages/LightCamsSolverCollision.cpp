@@ -4,6 +4,7 @@
 
 #include "LightCamsDiagnostics.h"
 
+#include "Components/CapsuleComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/CameraBlockingVolume.h"
@@ -131,6 +132,28 @@ namespace LightCamsCollisionPrivate
 		State.bWarnedMissingCollision = true;
 	}
 
+	/**
+	 * The point of Body nearest to Point (Point itself when inside). A character's capsule is solved in closed form: the
+	 * physics query allocates its shape list on every call, once per frame and camera.
+	 */
+	bool ClosestOnBody(const UPrimitiveComponent& Body, const FVector& Point, FVector& OutClosest)
+	{
+		const UCapsuleComponent* Capsule = Cast<UCapsuleComponent>(&Body);
+		if (Capsule && Capsule->GetComponentScale().AllComponentsEqual())
+		{
+			const FVector Up = Capsule->GetUpVector();
+			const FVector Center = Capsule->GetComponentLocation();
+			const double Half = Capsule->GetScaledCapsuleHalfHeight_WithoutHemisphere();
+			const double Radius = Capsule->GetScaledCapsuleRadius();
+			const FVector OnAxis = FMath::ClosestPointOnSegment(Point, Center - Up * Half, Center + Up * Half);
+			const FVector Out = Point - OnAxis;
+			const double Distance = Out.Size();
+			OutClosest = Distance <= Radius ? Point : OnAxis + Out * (Radius / Distance);
+			return true;
+		}
+		float DistanceSqr = 0.0f;
+		return Body.GetSquaredDistanceToCollision(Point, DistanceSqr, OutClosest);
+	}
 	bool BuildRay(const FLightCamsSolver_Collision& Solver, const FLightCamsContext& Context,
 		FLightCamsCollisionState& State, const FLightCamsPose& Pose, AActor*& OutTarget,
 		FVector& OutSafe, FVector& OutRay)
@@ -151,8 +174,7 @@ namespace LightCamsCollisionPrivate
 		const float HalfHeight = FMath::Max(Info.CollisionHalfHeight - PushIn, 0.0f);
 		OutSafe = Center;
 		OutSafe.Z = FMath::Clamp(Closest.Z, OutSafe.Z - HalfHeight, OutSafe.Z + HalfHeight);
-		float DistanceSqr = 0.0f;
-		if (!Root->GetSquaredDistanceToCollision(Closest, DistanceSqr, OutSafe) || OutSafe.ContainsNaN())
+		if (!ClosestOnBody(*Root, Closest, OutSafe) || OutSafe.ContainsNaN())
 		{
 			WarnMissingCollision(State);
 			return false;
@@ -177,7 +199,7 @@ namespace LightCamsCollisionPrivate
 	{
 		LightCamsDiagnostics::AddProbe();
 		FLightCamsSweepHit Hit;
-		if (!Context.Sweeper->Sweep({ Safe, Safe + Ray, Radius, &Target }, Hit) || IsFrontSideVolume(Target, Hit)) return 1.0f;
+		if (!Context.Sweeper->Sweep({ Safe, Safe + Ray, Radius, &Target, Solver.bPawnsBlock }, Hit) || IsFrontSideVolume(Target, Hit)) return 1.0f;
 		if (HitName) *HitName = GetNameSafe(Hit.Actor.Get());
 		const float Length = Ray.Size();
 		return Length > UE_SMALL_NUMBER
@@ -229,7 +251,8 @@ namespace LightCamsCollisionPrivate
 		bool bSteered = false;
 		/** The stages' rotation, before steering turned it. */
 		FRotator ViewRotation = FRotator::ZeroRotator;
-		FString UnsteeredHit = TEXT("-");
+		/** What the extra ray hit, named only while lightcams.LogCollision is on: an empty string never allocates. */
+		FString UnsteeredHit;
 		TArray<FString> HitNames;
 	};
 
@@ -370,7 +393,7 @@ namespace LightCamsCollisionPrivate
 		UE_LOG(LogLightCams, Display, TEXT("LightCamsCollision f=%llu dt=%.4f %s view=(%.2f,%.2f) look=%d sinceLook=%.2f steer=(%.2f,%.2f) side=(%d,%d) gaveup=%d unsteered=%.3f(%s) hard=%.3f soft=%.3f blocked=%.3f vel=%.3f dist=%.1f/%.1f freeT=%.2f%s"),
 			static_cast<unsigned long long>(GFrameCounter), Context.DeltaTime, *GetNameSafe(Pass.Target), Pass.ViewRotation.Pitch, Pass.ViewRotation.Yaw, bLooking ? 1 : 0,
 			FMath::Min(State.TimeSinceLook, 99.0f), State.SteerPitch, State.SteerYaw, State.SteerPitchSide, State.SteerYawSide, State.bSteerGaveUp ? 1 : 0,
-			Pass.UnsteeredHard, *Pass.UnsteeredHit, Pass.Result.Hard, Pass.Result.ThisFrame, State.BlockedPct, State.BlockedVelocity,
+			Pass.UnsteeredHard, Pass.UnsteeredHit.IsEmpty() ? TEXT("-") : *Pass.UnsteeredHit, Pass.Result.Hard, Pass.Result.ThisFrame, State.BlockedPct, State.BlockedVelocity,
 			Pass.BaseRay.Size() * State.BlockedPct, Pass.BaseRay.Size(), State.UnsteeredFreeTime, *ProbeText);
 #endif
 	}
@@ -426,7 +449,7 @@ bool FLightCamsSolver_Collision::IsValidConfig() const
 
 void FLightCamsSolver_Collision::Reset(void* State) const
 {
-	FLightCamsCollisionState* Collision = static_cast<FLightCamsCollisionState*>(State);
+	FLightCamsCollisionState* Collision = GetState<FLightCamsCollisionState>(State);
 	if (!Collision) return;
 	Collision->BlockedPct = 1.0f;
 	Collision->BlockedVelocity = 0.0f;
@@ -449,7 +472,7 @@ void FLightCamsSolver_Collision::Reset(void* State) const
 
 void FLightCamsSolver_Collision::Solve(const FLightCamsContext& Context, void* State, FLightCamsPose& InOutPose) const
 {
-	FLightCamsCollisionState* Collision = static_cast<FLightCamsCollisionState*>(State);
+	FLightCamsCollisionState* Collision = GetState<FLightCamsCollisionState>(State);
 	// The runtime runs a solver only while its rig validates, so a cheap guard on the main ray is all that is left here.
 	if (!Collision || !Context.Sweeper || Probes.IsEmpty()) return;
 	if (Context.DeltaTime <= 0.0f) return;
@@ -460,10 +483,24 @@ void FLightCamsSolver_Collision::Solve(const FLightCamsContext& Context, void* S
 	}
 	using namespace LightCamsCollisionPrivate;
 	const bool bLog = LightCamsDiagnostics::IsCollisionLogEnabled();
+	const FLightCamsPose Unsolved = InOutPose;
 	FProbePass Pass;
 	if (!RunProbes(*this, Context, *Collision, InOutPose, bLog, Pass)) return;
 	InOutPose.Location = Pass.Safe + Pass.BaseRay * MoveDistance(*this, Context, *Collision, Pass.Result);
 	const bool bLooking = TrackLook(Context, *Collision, Pass.ViewRotation);
 	UpdateSteer(*this, Context, *Collision, Pass, bLooking);
 	if (bLog) LogFrame(*this, Context, *Collision, Pass, bLooking);
+	const float Weight = FMath::Clamp(Context.SolverWeight, 0.0f, 1.0f);
+	if (Weight < 1.0f)
+	{
+		// A blend with a camera placed in the level: steering and the soft distance by the share, then the hard main
+		// ray of the pose actually shown, whole.
+		InOutPose = FLightCamsPose::Blend(Unsolved, InOutPose, Weight);
+		AActor* Target = nullptr;
+		FVector Safe, Ray;
+		if (BuildRay(*this, Context, *Collision, InOutPose, Target, Safe, Ray))
+		{
+			InOutPose.Location = Safe + Ray * SweepFree(*this, Context, *Target, Safe, Ray, Probes[0].Radius, nullptr);
+		}
+	}
 }

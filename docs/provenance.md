@@ -16,7 +16,7 @@ Public release is blocked until the owner approves this table.
 | Source/LightCams/LightCams.Build.cs | new | Runtime module rules. |
 | Source/LightCams/Public/LightCamsLog.h | new | Log category declaration. |
 | Source/LightCams/Public/LightCamsModule.h | new | Module class. |
-| Source/LightCams/Private/LightCamsModule.cpp | new | Module entry point and log category; registers the `ShowDebug LightCams` hook. |
+| Source/LightCams/Private/LightCamsModule.cpp | new | Module entry point, log category, console commands and the `ShowDebug LightCams` HUD lines. |
 | Source/LightCamsTests/LightCamsTests.Build.cs | new | Test module rules. |
 | Source/LightCamsTests/Private/LightCamsTestsModule.cpp | new | Test module entry point. |
 | Source/LightCamsTests/Specs/Module/ModuleSmokeSpec.cpp | new | Module loaded and log category smoke test. |
@@ -53,7 +53,7 @@ Public release is blocked until the owner approves this table.
 | Source/LightCamsTests/Specs/Stages/PivotDampingStageSpec.cpp | new | PivotDamping proofs across frame rates, hand-over and reset. |
 | Source/LightCams/Public/Stages/LightCamsAdditives.h | new | ViewKick, FovPunch and Trauma additive configs and their pending-impulse states. Trauma: idea credited to the trauma-squared shake in Squirrel Eiserloh, "Math for Game Programmers: Juicing Your Cameras With Math" (GDC 2016); written from the contract. |
 | Source/LightCams/Private/Stages/LightCamsAdditives.cpp | new | Closed-form critically damped spring, curve-sampled FOV punch and noise trauma shake, written from the contract. |
-| Source/LightCams/Public/LightCamsPlayerCameraManager.h | new | Player camera manager that applies effective pitch limits through the shared view control. |
+| Source/LightCams/Public/LightCamsPlayerCameraManager.h | new | Player camera manager that applies effective pitch limits and shows `showdebug lightcams`. |
 | Source/LightCams/Private/LightCamsPlayerCameraManager.cpp | new | Default restore, deterministic component selection and once-per-frame limit advance. |
 | Source/LightCams/Private/LightCamsRuntimePrivate.h | new | Hand-over identity helper shared by validation and the runtime. |
 | Source/LightCams/Private/LightCamsValidation.cpp | new | Runtime-safe validation rules and the editor `IsDataValid` translation. |
@@ -109,21 +109,5 @@ Public release is blocked until the owner approves this table.
 | Source/LightCamsTests/Specs/Collision/CollisionFeelSpec.cpp | new | Collision steering, spring, stiffness parameter and combat block proofs. |
 | Source/LightCamsTests/Specs/Blend/AimBlendLookAtSpec.cpp | new | Aim-point blend path, transition blend space, LookAt anchor and solver-weight proofs. |
 | Source/LightCamsTests/Specs/Recenter/RecenterSpec.cpp | new | Recenter delay, speed, input reset, block and engine-manager proofs; world trauma falloff. |
-| Source/LightCams/Public/LightCamsParams.h | new | Camera parameters with owners: gameplay's base value per tag and weighted, prioritised overrides by source. |
-| Source/LightCams/Private/LightCamsParams.cpp | new | Base, override and forced-value resolution, written from the contract. |
-| Source/LightCams/Public/LightCamsViewControl.h | new | Control-rotation layer behind the one call camera managers make: look input, attention, recentering. |
-| Source/LightCams/Private/LightCamsViewControl.cpp | new | Raw look input recorded before attention and recentering add to the delta; any input cancels attention. |
-| Source/LightCams/Public/LightCamsWorldSubsystem.h | new | Registry of the LightCams components of one world. |
-| Source/LightCams/Private/LightCamsWorldSubsystem.cpp | new | Register and unregister from the component lifecycle. |
-| Source/LightCams/Private/LightCamsConsole.cpp | new | The `lightcams.*` console commands, non-Shipping only; split out of the module source. |
-| Source/LightCams/Private/LightCamsDiagnostics.cpp | new | Stats, cvars, `ShowDebug LightCams` lines and `lightcams.Dump`; split out of the module source. |
-| Source/LightCamsTests/Specs/Collision/CollisionGoldenSpec.cpp | new | Scripted solver pass pinned to a checksum recorded before the solver was split into blocks. |
-| Source/LightCamsTests/Specs/Collision/CollisionJitterSpec.cpp | new | Steering at edges and curved walls with an analytic box sweeper: no flip-flop, return delay, input cooldown. |
-| Source/LightCamsTests/Specs/Events/EventSpec.cpp | new | Camera events reach solvers and additives; `FindForPlayer`; both managers share one view control. |
-| Source/LightCamsTests/Specs/Params/ParamsSpec.cpp | new | Parameter base, overrides by weight and priority, release by source and console force. |
-| Source/LightCamsTests/Specs/Runtime/LayoutEditsSpec.cpp | new | Layout rebuilt after stage, solver and additive edits during play; one view step per engine frame. |
-| Source/LightCamsTests/Specs/Validation/PhaseSpec.cpp | new | Stage phase-order authoring warnings. |
-| Source/LightCamsTests/Specs/ViewControl/ViewControlSpec.cpp | new | Recorded look input, and steering that ignores recentering and attention turns. |
-| Source/LightCamsTests/Specs/World/RegistrySpec.cpp | new | World registry membership across register, unregister and worlds. |
-| Fixtures/perf/ceilings.json | new | Bench ceilings for `lc_perf_compare`. |
-| Fixtures/perf/baseline-rzsmf-mini-ubnt.json | new | Linux bench baseline of the author's machine. |
+| Source/LightCamsTests/Specs/Robustness/RobustnessSpec.cpp | new | Rotation source without a controller, non-finite poses, kicks at the pole, game pitch limits, one recenter per frame, aim view point, resets and lag bounds. |
+| Source/LightCamsTests/Specs/Net/NetSpec.cpp | new | Listen and dedicated server, split screen and lifecycle probes on the host game mode through CQTest's PIE network component. |

@@ -49,11 +49,6 @@ FLightCamsValidationResult FLightCamsStage_Drive::Validate() const
 	return LightCamsValidateCurve(Curve, TEXT("Drive curve"));
 }
 
-void FLightCamsStage_Drive::Reset(void* State) const
-{
-	*static_cast<FLightCamsDriveState*>(State) = FLightCamsDriveState();
-}
-
 float FLightCamsStage_Drive::Sample(const FLightCamsContext& Context, const FLightCamsPose& Pose) const
 {
 	float In = 0.0f;
@@ -123,7 +118,7 @@ void FLightCamsStage_Drive::Evaluate(const FLightCamsContext& Context, void* Sta
 {
 	const float Target = Sample(Context, Pose);
 	float Value = Target;
-	if (FLightCamsDriveState* Typed = static_cast<FLightCamsDriveState*>(State))
+	if (FLightCamsDriveState* Typed = GetState<FLightCamsDriveState>(State))
 	{
 		if (!Typed->bStarted)
 		{
@@ -150,11 +145,6 @@ FLightCamsValidationResult FLightCamsStage_LookAhead::Validate() const
 		: FLightCamsValidationResult::Invalid(TEXT("LookAhead time, distance or smoothing is invalid"));
 }
 
-void FLightCamsStage_LookAhead::Reset(void* State) const
-{
-	*static_cast<FLightCamsLookAheadState*>(State) = FLightCamsLookAheadState();
-}
-
 void FLightCamsStage_LookAhead::Evaluate(const FLightCamsContext& Context, void* State, FLightCamsPose& Pose) const
 {
 	FLightCamsTargetInfo Scratch;
@@ -165,7 +155,7 @@ void FLightCamsStage_LookAhead::Evaluate(const FLightCamsContext& Context, void*
 	}
 	Lead = Lead.GetClampedToMaxSize(MaxDistance);
 	FVector Offset = Lead;
-	if (FLightCamsLookAheadState* Typed = static_cast<FLightCamsLookAheadState*>(State))
+	if (FLightCamsLookAheadState* Typed = GetState<FLightCamsLookAheadState>(State))
 	{
 		if (!Typed->bStarted)
 		{

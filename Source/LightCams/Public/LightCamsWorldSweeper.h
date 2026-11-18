@@ -10,9 +10,10 @@
 class UWorld;
 
 /**
- * Actors tagged IgnoreCameraCollision, gathered once per engine frame (or when the actor count changes) and shared by
- * every camera sweep in the world. A tag added mid-frame to an existing actor counts from the next frame.
- * Prefer a camera-channel Ignore response on such geometry: it costs nothing and needs no tag.
+ * Actors tagged IgnoreCameraCollision, shared by every camera sweep in the world. The world is scanned once, on first
+ * use (or after Invalidate); after that the list only learns: a tagged actor a sweep runs into is added (that sweep
+ * goes again without it), and actors that are gone or lost the tag drop out once per frame. No sweep pays for a scan
+ * of the world. Prefer a camera-channel Ignore response on such geometry: it costs nothing and needs no tag.
  */
 UCLASS()
 class LIGHTCAMS_API ULightCamsCollisionCache : public UWorldSubsystem
@@ -22,19 +23,31 @@ class LIGHTCAMS_API ULightCamsCollisionCache : public UWorldSubsystem
 public:
 	static const FName IgnoreTag;
 
+	/** The known tagged actors, all alive and still tagged; valid until the next call. */
 	const TArray<const AActor*>& GetIgnoredActors();
+	/** A tagged actor found by a sweep. */
+	void Note(const AActor* Actor);
 	/** Forces the next GetIgnoredActors to rescan the world. */
-	void Invalidate() { BuiltFrame = MAX_uint64; }
+	void Invalidate() { bScanned = false; }
+	/** Full scans of the world so far. */
 	uint64 GetRebuildCount() const { return RebuildCount; }
 
 private:
+	TArray<TWeakObjectPtr<const AActor>> Known;
 	TArray<const AActor*> Ignored;
-	uint64 BuiltFrame = MAX_uint64;
-	int32 BuiltActorCount = -1;
+	uint64 PrunedFrame = MAX_uint64;
 	uint64 RebuildCount = 0;
+	bool bScanned = false;
 };
 
-/** One multi-hit camera sweep. Ignored actors are excluded before the scene query. */
+/**
+ * One camera sweep: a multi-hit sweep on the camera channel where pawn capsules only overlap. A blocking hit that must
+ * not count (a pawn whose body is no capsule, such as a ragdoll or a vehicle, unless the request lets pawns block, or a
+ * tagged actor) stopped the query before the walls behind it, so the query goes again without that actor (a few times
+ * at most): every query counts. Such pawns are remembered for a second and left out of the first query from then on, so
+ * a vehicle in front of the camera costs one query, not two, per frame. When the retries run out with such an actor
+ * still in the way, the ray counts as blocked there: the camera never takes unknown space behind it for free.
+ */
 class LIGHTCAMS_API FLightCamsWorldSweeper final : public ILightCamsSweeper
 {
 public:
@@ -47,7 +60,17 @@ public:
 	virtual bool Sweep(const FLightCamsSweepRequest& Request, FLightCamsSweepHit& OutHit) override;
 
 private:
+	/** A pawn a sweep went through, and the frame it last did. */
+	struct FRememberedPawn
+	{
+		TWeakObjectPtr<const AActor> Actor;
+		uint64 Frame = 0;
+	};
+	/** Frames a pawn stays left out of the first query after the last sweep that ran into it. */
+	static constexpr uint64 RememberFrames = 60;
+
 	TWeakObjectPtr<UWorld> World;
 	TArray<FHitResult> Hits;
+	TArray<FRememberedPawn, TInlineAllocator<4>> RememberedPawns;
 	uint64 QueryCount = 0;
 };

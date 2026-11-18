@@ -5,12 +5,14 @@
 #include "LightCamsRuntime.h"
 #include "LightCamsStageLookAt.generated.h"
 
-/** Warn-once flag for a missing anchor. */
+/** The anchor's last place, held when the anchor goes away while the mode is still live; warn-once flag. */
 USTRUCT()
 struct LIGHTCAMS_API FLightCamsLookAtState
 {
 	GENERATED_BODY()
 
+	FTransform LastAnchor = FTransform::Identity;
+	bool bHasLastAnchor = false;
 	bool bWarnedAnchor = false;
 };
 
@@ -18,7 +20,8 @@ struct LIGHTCAMS_API FLightCamsLookAtState
  * A camera placed in the level: the view stands at the context's anchor (a scene component the component was given,
  * e.g. a hint's camera point) and looks at the pivot plus LookOffset. FollowWeight 0 keeps the anchor's own rotation,
  * 1 follows the target. Place it after Pivot, instead of the orbit; such modes usually turn bSolvers off.
- * Without an anchor the pose is left as the earlier stages made it (and one warning is logged).
+ * An anchor that goes away while the mode is live (a destroyed hint) is held where it was last; without any anchor
+ * since the mode was pushed the pose is left as the earlier stages made it (and one warning is logged).
  */
 USTRUCT(BlueprintType)
 struct LIGHTCAMS_API FLightCamsStage_LookAt : public FLightCamsStage
@@ -33,5 +36,7 @@ struct LIGHTCAMS_API FLightCamsStage_LookAt : public FLightCamsStage
 	virtual ELightCamsStagePhase GetPhase() const override { return ELightCamsStagePhase::Arm; }
 	virtual int32 GetMaxCount() const override { return 1; }
 	virtual FLightCamsValidationResult Validate() const override;
+	/** Forgets the held anchor place; the missing-anchor warning stays once per mode. */
+	virtual void Reset(void* State) const override;
 	virtual void Evaluate(const FLightCamsContext& Context, void* State, FLightCamsPose& InOutPose) const override;
 };

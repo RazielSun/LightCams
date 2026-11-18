@@ -62,7 +62,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsEventSpec, "LightCams.Events",
 	}
 };
 
-TEST_CLASS_WITH_FLAGS(FLightCamsFindForPlayerSpec, "LightCams.Events.FindForPlayer",
+TEST_CLASS_WITH_FLAGS(FLightCamsFindForPlayerSpec, "LightCams.Component.FindForPlayer",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 {
 	TEST_METHOD(TheViewTargetsComponentElseThePawns)
@@ -88,7 +88,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsFindForPlayerSpec, "LightCams.Events.FindForPlay
 	}
 };
 
-TEST_CLASS_WITH_FLAGS(FLightCamsViewRotationSpec, "LightCams.Events.SameViewControl",
+TEST_CLASS_WITH_FLAGS(FLightCamsViewRotationSpec, "LightCams.Manager.SameViewControl",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 {
 	TEST_METHOD(TheLightCamsManagerAndTheModifierTurnTheViewAlike)

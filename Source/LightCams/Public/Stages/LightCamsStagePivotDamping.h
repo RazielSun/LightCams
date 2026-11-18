@@ -41,7 +41,6 @@ struct LIGHTCAMS_API FLightCamsStage_PivotDamping : public FLightCamsStage
 	virtual ELightCamsStagePhase GetPhase() const override { return ELightCamsStagePhase::Damping; }
 	virtual int32 GetMaxCount() const override { return 1; }
 	virtual FLightCamsValidationResult Validate() const override;
-	virtual void Reset(void* State) const override;
 	virtual bool SupportsHandOver() const override { return bHandOver && bEnableLocationLag; }
 	virtual FName GetHandOverKey() const override { return HandOverKey; }
 	virtual void HandOver(void* NewState, const void* OldState) const override;

@@ -144,6 +144,34 @@ TEST_CLASS_WITH_FLAGS(FLightCamsPresetsSpec, "LightCams.Presets",
 		ASSERT_THAT(IsTrue(Pose.Location.Equals(Head->GetComponentLocation(), 0.5)));
 	}
 
+	/** The template camera sits off the socket in the socket's space: the mimic keeps it there while the bone turns. */
+	TEST_METHOD(MimicKeepsTheCamerasPlaceOnTheSocketAsTheBoneTurns)
+	{
+		LightCamsTest::FStageFixture Fixture;
+		FVector Eye;
+		FRotator Ignored;
+		Fixture.Character.GetActorEyesViewPoint(Eye, Ignored);
+		ULightCamsTestSocketComponent* Arms = NewObject<ULightCamsTestSocketComponent>(&Fixture.Character, TEXT("First Person Mesh"));
+		Arms->TipOffset = FVector(10.0, 0.0, 5.0);
+		Arms->SetupAttachment(Fixture.Character.GetRootComponent());
+		Arms->SetRelativeLocation(Eye - Fixture.Character.GetActorLocation());
+		Fixture.Character.AddInstanceComponent(Arms);
+		Arms->RegisterComponent();
+		UCameraComponent* Head = NewObject<UCameraComponent>(&Fixture.Character);
+		Head->SetupAttachment(Arms, ULightCamsTestSocketComponent::Tip);
+		Head->SetRelativeLocation(FVector(-2.8, 5.9, 3.0));
+		Head->bUsePawnControlRotation = true;
+		Fixture.Character.AddInstanceComponent(Head);
+		Head->RegisterComponent();
+		ULightCamsRigAsset* Rig = LightCamsPresets::MimicCamera(Fixture.Character, *Head, Fixture.Character);
+		ASSERT_THAT(IsTrue(Evaluate(Fixture, Rig).Location.Equals(Head->GetComponentLocation(), 0.1)));
+		// The arms' head pitches with the aim offset: the camera on it moves with it.
+		Arms->SetRelativeRotation(FRotator(35.0, 20.0, 0.0));
+		const FLightCamsPose Turned = Evaluate(Fixture, Rig);
+		ASSERT_THAT(IsTrue(Turned.Location.Equals(Head->GetComponentLocation(), 0.1),
+			*FString::Printf(TEXT("the mimic is %.2f cm off the turned camera"), FVector::Dist(Turned.Location, Head->GetComponentLocation()))));
+	}
+
 	TEST_METHOD(MimicFixesAViewThatDoesNotFollowControlRotation)
 	{
 		LightCamsTest::FStageFixture Fixture;

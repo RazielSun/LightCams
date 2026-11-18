@@ -35,23 +35,18 @@ FLightCamsValidationResult FLightCamsStage_PivotDamping::Validate() const
 		: FLightCamsValidationResult::Invalid(TEXT("PivotDamping speed or max distance is invalid"));
 }
 
-void FLightCamsStage_PivotDamping::Reset(void* State) const
-{
-	*static_cast<FLightCamsPivotDampingState*>(State) = FLightCamsPivotDampingState();
-}
-
 void FLightCamsStage_PivotDamping::HandOver(void* NewState, const void* OldState) const
 {
-	const FLightCamsPivotDampingState& Old = *static_cast<const FLightCamsPivotDampingState*>(OldState);
+	const FLightCamsPivotDampingState& Old = *GetState<FLightCamsPivotDampingState>(OldState);
 	if (Old.bInitialized)
 	{
-		*static_cast<FLightCamsPivotDampingState*>(NewState) = Old;
+		*GetState<FLightCamsPivotDampingState>(NewState) = Old;
 	}
 }
 
 void FLightCamsStage_PivotDamping::Evaluate(const FLightCamsContext& Context, void* State, FLightCamsPose& Pose) const
 {
-	FLightCamsPivotDampingState& Lag = *static_cast<FLightCamsPivotDampingState*>(State);
+	FLightCamsPivotDampingState& Lag = *GetState<FLightCamsPivotDampingState>(State);
 	const FVector IdealPivot = Pose.Pivot;
 	const FQuat IdealRotation = Pose.Rotation.Quaternion();
 	const FVector Arm = Pose.Rotation.UnrotateVector(Pose.Location - Pose.Pivot);

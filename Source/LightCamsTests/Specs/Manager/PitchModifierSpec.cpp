@@ -103,7 +103,7 @@ namespace FLightCamsPitchModifierSpecPrivate
 
 using namespace FLightCamsPitchModifierSpecPrivate;
 
-TEST_CLASS_WITH_FLAGS(FLightCamsPitchModifierSpec, "LightCams.Manager.PitchModifier",
+TEST_CLASS_WITH_FLAGS(FLightCamsPitchModifierSpec, "LightCams.PitchModifier",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 {
 	TEST_METHOD(AnyCameraManagerClampsToTheModeLimits)
@@ -136,10 +136,33 @@ TEST_CLASS_WITH_FLAGS(FLightCamsPitchModifierSpec, "LightCams.Manager.PitchModif
 		Second.EvaluateView(0.0f, View);
 		First.Component.FinishPlay();
 		ASSERT_THAT(IsNotNull(Manager->FindCameraModifierByClass(ULightCamsPitchModifier::StaticClass())));
-		Manager->ViewPitchMax = 40.0f;
+		// The modifier writes the mode's limits while LightCams makes the view; removing it puts the manager's back.
+		First.Controller.SetViewTarget(&First.Pawn);
+		FRotator ViewRotation = FRotator::ZeroRotator;
+		FRotator Delta = FRotator::ZeroRotator;
+		Manager->ProcessViewRotation(1.0f / 60.0f, ViewRotation, Delta);
+		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(Manager->ViewPitchMax, FMath::Min(89.0f, OriginalMax))));
 		Second.FinishPlay();
 		ASSERT_THAT(IsNull(Manager->FindCameraModifierByClass(ULightCamsPitchModifier::StaticClass())));
 		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(Manager->ViewPitchMax, OriginalMax)));
+	}
+
+	/** LCR-2: while the view target has no LightCams (a vehicle), the game's own limits work and later bound the mode. */
+	TEST_METHOD(LimitsTheGameSetsWithoutLightCamsAreKept)
+	{
+		FFixture Fixture;
+		Fixture.Process(0.0f);
+		AActor& Vehicle = Fixture.Spawner.SpawnActor<AActor>();
+		Fixture.Manager.ViewTarget.Target = &Vehicle;
+		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(Fixture.Process(75.0f), 75.0f, 0.01f)));
+		// The vehicle's code sets its own limits.
+		Fixture.Manager.ViewPitchMax = 20.0f;
+		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(Fixture.Process(75.0f), 20.0f, 0.01f)));
+		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(Fixture.Manager.ViewPitchMax, 20.0f)));
+		// Back on the pawn the mode narrows the game's new limits, never widens them.
+		Fixture.Manager.ViewTarget.Target = &Fixture.Pawn;
+		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(Fixture.Process(75.0f), 20.0f, 0.01f)));
+		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(FRotator::NormalizeAxis(Fixture.Process(-60.0f)), -30.0f, 0.01f)));
 	}
 
 	TEST_METHOD(AModifierTheHostInstalledStays)

@@ -29,6 +29,8 @@ struct LIGHTCAMS_API FLightCamsOrbitPreset
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="LightCams") float FOV = 90.0f;
 	/** Location and rotation lag speed; zero adds no PivotDamping stage. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="LightCams") float LagSpeed = 0.0f;
+	/** How far the lagged pivot may trail the target (cm); zero leaves it unbounded. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="LightCams") float LagMaxDistance = 300.0f;
 	/** Spring-arm-on-the-capsule behaviour: the arm endpoint drops by the target's base eye height. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="LightCams") bool bArmFromCapsuleCenter = true;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="LightCams") bool bCrouch = true;
@@ -65,6 +67,9 @@ struct LIGHTCAMS_API FLightCamsHeadPreset
 	/** The component with Socket, by name; None reads the character's mesh. A first-person arms mesh the camera hangs on
 	 *  ("First Person Mesh" in the First Person template) keeps the arms still in view as they animate. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="LightCams") FName SocketComponent = NAME_None;
+	/** In the socket's own space: the relative location of a camera hung on the socket (the template's), turning with the bone. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="LightCams") FVector SocketOffset = FVector::ZeroVector;
+	/** View-space offset from the socket point (after SocketOffset). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="LightCams") FVector Offset = FVector(5.0, 0.0, 0.0);
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="LightCams") float FOV = 90.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="LightCams") float PitchMin = -89.0f;
@@ -85,6 +90,8 @@ struct LIGHTCAMS_API FLightCamsOverheadPreset
 	/** Positive: orthographic with this width. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="LightCams") float OrthoWidth = 0.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="LightCams") float LagSpeed = 0.0f;
+	/** How far the lagged pivot may trail the target (cm); zero leaves it unbounded. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="LightCams") float LagMaxDistance = 300.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="LightCams") bool bArmFromCapsuleCenter = true;
 	/** Seconds of the target's travel to lead by; zero adds no LookAhead stage. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="LightCams") float LookAheadTime = 0.0f;
