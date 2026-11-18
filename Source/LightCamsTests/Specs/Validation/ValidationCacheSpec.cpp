@@ -7,7 +7,7 @@
 #include "Support/LightCamsTestHelpers.h"
 #include "UObject/UnrealType.h"
 
-TEST_CLASS_WITH_FLAGS(FLightCamsValidationCacheSpec, "LightCams.ValidationCache",
+TEST_CLASS_WITH_FLAGS(FLightCamsValidationCacheSpec, "LightCams.Validation.Cache",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 {
 	TEST_METHOD(ResultIsCachedUntilTheGenerationChanges)

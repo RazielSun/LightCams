@@ -77,7 +77,7 @@ namespace FLightCamsCollisionFeelSpecPrivate
 
 using namespace FLightCamsCollisionFeelSpecPrivate;
 
-TEST_CLASS_WITH_FLAGS(FLightCamsCollisionFeelSpec, "LightCams.CollisionFeel",
+TEST_CLASS_WITH_FLAGS(FLightCamsCollisionFeelSpec, "LightCams.Collision.Feel",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 {
 	TEST_METHOD(SteeringTurnsArmAndViewTowardTheFreeSideAndHolds)

@@ -2,6 +2,12 @@
 
 ## 0.6.0 — unreleased
 
+Fixes made in SimpleCommando, to port upstream
+- Test paths match their folders again (the host's S3 rule; SimpleCommando had them so before the 0.6.0 import):
+  `LightCams.Blend.AimBlend`, `.Blend.LookAt`, `.Collision.Feel`, `.Collision.Jitter`, `.Events.FindForPlayer`,
+  `.Events.SameViewControl`, `.Manager.PitchModifier`, `.Recenter.Impulse`, `.Runtime.OneViewPerFrame`,
+  `.Validation.Cache`.
+
 Review fixes of 2026-11-18 (`reviews/2026-11-18/review_LightCams.md` LCR-*, `review_Compat.md` XR-12/XR-14).
 
 Behaviour
@@ -100,7 +106,7 @@ Runtime
   ray is blocked and the player is not turning, gives up when it made the view worse, and goes back once an extra
   unsteered main ray has been free for `SteerReturnDelay` (0.25 s), easing out. Steering also waits
   `SteerInputCooldown` (1 s) after the player's last view turn, and returns in that window only the way the player
-  turned: pauses between stick nudges pulled the view back up to `SteerYawMax`. Specs `LightCams.CollisionJitter`.
+  turned: pauses between stick nudges pulled the view back up to `SteerYawMax`. Specs `LightCams.Collision.Jitter`.
 - `lightcams.LogCollision 1`: one log line per frame from every collision solver.
 
 Correctness (architecture review `LightCams-0.5-architecture-review.md`, plan `LightCams-0.5-refactor-plan.md`)
@@ -160,7 +166,7 @@ Simpler structure (no behavior change)
   the unsteered main ray), distance (hard snap, spring or timed blends) and steering (the player's turns, then side,
   growth, give-up and return). Spec `LightCams.Collision.Golden` pins a scripted pass to the value recorded before.
 - The module source is split: `LightCamsDiagnostics.cpp` (stats, cvars, ShowDebug, Dump), `LightCamsConsole.cpp`
-  (commands). Specs `LightCams.Events`, `LightCams.Component.FindForPlayer`, `LightCams.Manager.SameViewControl`.
+  (commands). Specs `LightCams.Events`, `LightCams.Events.FindForPlayer`, `LightCams.Events.SameViewControl`.
 - Collision spring: `SpringFrequency` (times `LightCams.Param.CollisionStiffness`) moves the camera in and out by a
   critically damped spring; the hard main ray still snaps.
 - `ELightCamsBlendSpace::AimPoint` on modes and transition rows: the screen centre travels straight between the two

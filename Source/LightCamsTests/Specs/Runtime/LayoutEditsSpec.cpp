@@ -188,7 +188,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsLayoutEditsSpec, "LightCams.Runtime.LayoutFollow
 	}
 };
 
-TEST_CLASS_WITH_FLAGS(FLightCamsFrameGuardSpec, "LightCams.Component.OneViewPerFrame",
+TEST_CLASS_WITH_FLAGS(FLightCamsFrameGuardSpec, "LightCams.Runtime.OneViewPerFrame",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 {
 	TEST_METHOD(ASecondCallInTheSameFrameReturnsTheSameViewWithoutAStep)

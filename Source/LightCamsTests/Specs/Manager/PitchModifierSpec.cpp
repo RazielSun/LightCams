@@ -103,7 +103,7 @@ namespace FLightCamsPitchModifierSpecPrivate
 
 using namespace FLightCamsPitchModifierSpecPrivate;
 
-TEST_CLASS_WITH_FLAGS(FLightCamsPitchModifierSpec, "LightCams.PitchModifier",
+TEST_CLASS_WITH_FLAGS(FLightCamsPitchModifierSpec, "LightCams.Manager.PitchModifier",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 {
 	TEST_METHOD(AnyCameraManagerClampsToTheModeLimits)

@@ -151,7 +151,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsRecenterSpec, "LightCams.Recenter",
 	}
 };
 
-TEST_CLASS_WITH_FLAGS(FLightCamsImpulseSpec, "LightCams.Impulse",
+TEST_CLASS_WITH_FLAGS(FLightCamsImpulseSpec, "LightCams.Recenter.Impulse",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 {
 	TEST_METHOD(TraumaAtReachesCamerasByDistance)
