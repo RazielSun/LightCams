@@ -5,8 +5,8 @@
 #include "CQTest.h"
 #include "Components/ActorTestSpawner.h"
 #include "Components/SceneComponent.h"
-#include "LightCamsPresets.h"
-#include "LightCamsStageLookAt.h"
+#include "LightCamsBuild.h"
+#include "LightCamsStages.h"
 #include "Support/LightCamsStageFixture.h"
 #include "Support/LightCamsTestHelpers.h"
 
@@ -53,7 +53,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsAimBlendSpec, "LightCams.Blend.AimBlend",
 		FLightCamsRuntime Runtime;
 		ULightCamsModeAsset* Base = LightCamsTest::MakeMode(0.0f);
 		ULightCamsModeAsset* Other = LightCamsTest::MakeMode(10.0f, 1.0f);
-		ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(Base);
+		ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(Base, { Other });
 		LightCamsPresets::Transition(*Rig, nullptr, Other, 1.0f, ELightCamsBlendFunction::Linear, ELightCamsBlendSpace::AimPoint);
 		Runtime.SetRig(Rig);
 		FLightCamsPose Out;
@@ -106,7 +106,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsLookAtSpec, "LightCams.Blend.LookAt",
 		ULightCamsModeAsset* Solved = LightCamsTest::MakeMode(0.0f);
 		ULightCamsModeAsset* Placed = LightCamsTest::MakeMode(0.0f, 1.0f);
 		Placed->bSolvers = false;
-		ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(Solved);
+		ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(Solved, { Placed });
 		FLightCamsTestSolver Solver;
 		Solver.Y = 100.0f;
 		Rig->Solvers.Add(TInstancedStruct<FLightCamsSolver>::Make<FLightCamsTestSolver>(Solver));

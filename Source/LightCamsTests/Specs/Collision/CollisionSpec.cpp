@@ -6,7 +6,7 @@
 #include "Components/ActorTestSpawner.h"
 #include "GameFramework/CameraBlockingVolume.h"
 #include "GameFramework/Character.h"
-#include "LightCamsSolverCollision.h"
+#include "LightCamsStages.h"
 #include "Support/LightCamsStageFixture.h"
 #include "Support/LightCamsTestHelpers.h"
 
@@ -96,9 +96,9 @@ namespace FLightCamsCollisionSpecPrivate
 		return Solver;
 	}
 
-	ULightCamsRigAsset* CollisionRig(ULightCamsModeAsset* Mode, const FLightCamsSolver_Collision& Solver)
+	ULightCamsRigAsset* CollisionRig(ULightCamsModeAsset* Mode, const FLightCamsSolver_Collision& Solver, TArray<ULightCamsModeAsset*> Listed = {})
 	{
-		ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(Mode);
+		ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(Mode, MoveTemp(Listed));
 		Rig->Solvers.Add(TInstancedStruct<FLightCamsSolver>::Make<FLightCamsSolver_Collision>(Solver));
 		return Rig;
 	}
@@ -145,6 +145,32 @@ TEST_CLASS_WITH_FLAGS(FLightCamsCollisionSpec, "LightCams.Collision",
 		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(Expected, State.BlockedPct, 0.0001f)));
 		ASSERT_THAT(IsTrue(Pose.Location.Equals(
 			FMath::Lerp(Sweeper.Sweeps[0].Request.Start, Sweeper.Sweeps[0].Request.End, Expected), 0.01)));
+	}
+
+	TEST_METHOD(ASafePointNearTheCapsuleSideStillStartsTheRayInsideIt)
+	{
+		// A view line through the capsule a few cm inside its side (an over-the-shoulder camera turned toward a wall the
+		// character stands against): the main ray's sphere must still start wholly inside the capsule.
+		LightCamsTest::FStageFixture Fixture;
+		FLightCamsSolver_Collision Solver = MainOnlySolver();
+		FLightCamsCollisionState State;
+		Solver.Reset(&State);
+		FScriptedSweeper Sweeper;
+		Sweeper.Miss();
+		Fixture.Context.Sweeper = &Sweeper;
+		const UCapsuleComponent* Capsule = Fixture.Character.GetCapsuleComponent();
+		const double Radius = Capsule->GetScaledCapsuleRadius();
+		const FVector Center = Capsule->GetComponentLocation();
+		FLightCamsPose Pose = CameraPose(Fixture.Character);
+		Pose.Location.Y += Radius - 3.0;
+		Solver.Solve(Fixture.Context, &State, Pose);
+
+		ASSERT_THAT(AreEqual(1, Sweeper.Sweeps.Num()));
+		const FVector Start = Sweeper.Sweeps[0].Request.Start;
+		const double FromAxis = FVector::Dist2D(Start, Center);
+		const double Allowed = Radius - Sweeper.Sweeps[0].Request.Radius - Solver.PushOutDistance;
+		ASSERT_THAT(IsTrue(FromAxis <= Allowed + 0.01, *FString::Printf(TEXT("the ray starts %.2f cm off the axis, %.2f allowed"), FromAxis, Allowed)));
+		ASSERT_THAT(IsTrue(FromAxis > Allowed - 0.5, TEXT("pulled in only as far as it must")));
 	}
 
 	TEST_METHOD(WeightedSoftProbeConvergesAtConfiguredRate)
@@ -250,7 +276,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsCollisionSpec, "LightCams.Collision",
 		ULightCamsModeAsset* A = LightCamsTest::MakeMode(-300.0f);
 		ULightCamsModeAsset* B = LightCamsTest::MakeMode(-500.0f, 1.0f);
 		FLightCamsRuntime Runtime;
-		Runtime.SetRig(CollisionRig(A, MainOnlySolver()));
+		Runtime.SetRig(CollisionRig(A, MainOnlySolver(), { B }));
 		FScriptedSweeper Sweeper;
 		Sweeper.Hit(0.4f);
 		Fixture.Context.Sweeper = &Sweeper;
@@ -286,7 +312,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsCollisionSpec, "LightCams.Collision",
 		ULightCamsModeAsset* A = LightCamsTest::MakeMode(-600.0f);
 		ULightCamsModeAsset* B = LightCamsTest::MakeMode(-200.0f, 1.0f);
 		FLightCamsRuntime Runtime;
-		Runtime.SetRig(CollisionRig(A, MainOnlySolver()));
+		Runtime.SetRig(CollisionRig(A, MainOnlySolver(), { B }));
 		FFiniteObstacleSweeper Sweeper;
 		Fixture.Context.Sweeper = &Sweeper;
 		Fixture.Context.DeltaTime = 0.0f;

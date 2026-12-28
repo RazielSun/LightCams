@@ -3,14 +3,8 @@
 #include "LightCamsRuntime.h"
 
 #include "Curves/CurveFloat.h"
-#include "LightCamsAdditives.h"
-#include "LightCamsStageDrive.h"
-#include "LightCamsStageLookAt.h"
+#include "LightCamsStages.h"
 #include "LightCamsRuntimePrivate.h"
-#include "LightCamsSolverCollision.h"
-#include "LightCamsStageOrbit.h"
-#include "LightCamsStagePivot.h"
-#include "LightCamsStagePivotDamping.h"
 
 FLightCamsValidationResult LightCamsValidateCurve(const FRuntimeFloatCurve& Curve, const TCHAR* Name)
 {
@@ -167,13 +161,49 @@ uint64 ULightCamsRigAsset::GetDependencyKey() const
 		LightCamsValidationCache::Mix(Key, static_cast<uint64>(reinterpret_cast<UPTRINT>(Mode)));
 		LightCamsValidationCache::Mix(Key, Mode ? Mode->GetRevision() : 0u);
 	};
-	Add(DefaultMode);
-	for (const FLightCamsTransition& Transition : Transitions)
+	for (const ULightCamsModeAsset* Mode : GetAllModes())
 	{
-		Add(Transition.From);
-		Add(Transition.To);
+		Add(Mode);
 	}
 	return Key;
+}
+
+TArray<ULightCamsModeAsset*, TInlineAllocator<16>> ULightCamsRigAsset::GetAllModes() const
+{
+	TArray<ULightCamsModeAsset*, TInlineAllocator<16>> All;
+	All.AddUnique(DefaultMode);
+	for (const TObjectPtr<ULightCamsModeAsset>& Mode : Modes)
+	{
+		All.AddUnique(Mode);
+	}
+	for (const FLightCamsTransition& Transition : Transitions)
+	{
+		All.AddUnique(Transition.From);
+		All.AddUnique(Transition.To);
+	}
+	return All;
+}
+
+bool ULightCamsRigAsset::HasMode(const ULightCamsModeAsset* Mode) const
+{
+	return Mode && (DefaultMode == Mode || Modes.Contains(Mode)
+		|| Transitions.ContainsByPredicate([Mode](const FLightCamsTransition& T) { return T.From == Mode || T.To == Mode; }));
+}
+
+ULightCamsModeAsset* ULightCamsRigAsset::FindMode(FGameplayTag ModeTag) const
+{
+	if (!ModeTag.IsValid())
+	{
+		return nullptr;
+	}
+	for (ULightCamsModeAsset* Mode : GetAllModes())
+	{
+		if (Mode && Mode->ModeTag == ModeTag)
+		{
+			return Mode;
+		}
+	}
+	return nullptr;
 }
 
 bool ULightCamsRigAsset::IsRuntimeValid() const
@@ -362,23 +392,25 @@ void ULightCamsModeAsset::GetAuthoringWarnings(TArray<FString>& Out) const
 
 FLightCamsValidationResult ULightCamsRigAsset::ValidateAuthoring() const
 {
+	// Not a runtime check: a listed mode half-way through an edit only sits out (the resolver skips invalid modes).
+	for (const TObjectPtr<ULightCamsModeAsset>& Mode : Modes)
+	{
+		if (!Mode || !Mode->IsRuntimeValid())
+		{
+			return FLightCamsValidationResult::Invalid(TEXT("Rig mode list holds a missing or invalid mode"));
+		}
+	}
 	const FLightCamsValidationResult Runtime = ValidateRuntime();
 	if (!Runtime.bValid)
 	{
 		return Runtime;
 	}
-	TArray<const ULightCamsModeAsset*, TInlineAllocator<8>> Modes;
-	Modes.AddUnique(DefaultMode);
-	for (const FLightCamsTransition& Transition : Transitions)
+	const TArray<ULightCamsModeAsset*, TInlineAllocator<16>> All = GetAllModes();
+	for (int32 Index = 0; Index < All.Num(); ++Index)
 	{
-		Modes.AddUnique(Transition.From);
-		Modes.AddUnique(Transition.To);
-	}
-	for (int32 Index = 0; Index < Modes.Num(); ++Index)
-	{
-		for (int32 OtherIndex = Index + 1; Modes[Index] && OtherIndex < Modes.Num(); ++OtherIndex)
+		for (int32 OtherIndex = Index + 1; All[Index] && OtherIndex < All.Num(); ++OtherIndex)
 		{
-			if (Modes[OtherIndex] && Modes[Index]->ModeTag.IsValid() && Modes[Index]->ModeTag == Modes[OtherIndex]->ModeTag)
+			if (All[OtherIndex] && All[Index]->ModeTag.IsValid() && All[Index]->ModeTag == All[OtherIndex]->ModeTag)
 			{
 				return FLightCamsValidationResult::Invalid(TEXT("Rig modes share a mode tag"));
 			}

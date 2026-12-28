@@ -8,11 +8,11 @@
 #include "UObject/UnrealType.h"
 
 /**
- * XR-14: which animation the LightCams host specs run on. By default AniMantis (when the host has it) does not
+ * Which animation the LightCams host specs run on. By default AniMantis (when the host has it) does not
  * auto-adopt the characters: the specs see the template's own Animation Blueprint, so a change in AniMantis (a head
  * socket, the arms' pose) cannot turn a LightCams spec red or green. -LightCamsHostAniMantis keeps the host's AniMantis
  * settings (bAutoAdopt as DefaultGame.ini has it) for the second run. Without the AniMantis plugin it does nothing.
- * Pin before the map loads (BEFORE_EACH), Restore after the test (AFTER_EACH). The same file is in every host.
+ * Pin before the map loads (BEFORE_EACH), Restore after the test (AFTER_EACH).
  */
 struct FLightCamsHostAniMantisMode
 {

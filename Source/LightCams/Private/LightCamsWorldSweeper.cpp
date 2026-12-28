@@ -54,6 +54,15 @@ void FLightCamsWorldSweeper::SetWorld(UWorld* InWorld)
 	World = InWorld;
 }
 
+void FLightCamsWorldSweeper::SetIgnoredActors(TConstArrayView<const AActor*> Actors)
+{
+	IgnoredActors.Reset();
+	for (const AActor* Actor : Actors)
+	{
+		if (Actor) IgnoredActors.AddUnique(Actor);
+	}
+}
+
 bool FLightCamsWorldSweeper::Sweep(const FLightCamsSweepRequest& Request, FLightCamsSweepHit& OutHit)
 {
 	OutHit = {};
@@ -66,6 +75,11 @@ bool FLightCamsWorldSweeper::Sweep(const FLightCamsSweepRequest& Request, FLight
 
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(LightCamsCameraSweep), false);
 	if (AActor* Target = Request.IgnoredTarget.Get()) { Params.AddIgnoredActor(Target); }
+	if (AActor* Also = Request.AlsoIgnored.Get()) { Params.AddIgnoredActor(Also); }
+	for (const TWeakObjectPtr<const AActor>& Ignored : IgnoredActors)
+	{
+		if (const AActor* Actor = Ignored.Get()) { Params.AddIgnoredActor(Actor); }
+	}
 	ULightCamsCollisionCache* Cache = QueryWorld->GetSubsystem<ULightCamsCollisionCache>();
 	if (Cache)
 	{

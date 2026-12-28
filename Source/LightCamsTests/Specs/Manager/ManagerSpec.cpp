@@ -48,7 +48,7 @@ namespace FLightCamsManagerSpecPrivate
 			Component.StartPlay();
 			Controller.Possess(&Pawn);
 			Controller.SetControlRotation(FRotator(10.0, 20.0, 0.0));
-			Component.SetRig(LightCamsTest::MakeRig(Wide));
+			Component.SetRig(LightCamsTest::MakeRig(Wide, { Narrow }));
 			Manager.Active = &Component;
 			Evaluate(0.0f);
 		}

@@ -12,7 +12,8 @@ TEST_CLASS_WITH_FLAGS(FLightCamsTransitionSpec, "LightCams.Transition",
 	{
 		ULightCamsModeAsset* A = LightCamsTest::MakeMode(0.0f);
 		ULightCamsModeAsset* B = LightCamsTest::MakeMode(100.0f, 1.0f);
-		ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(A);
+		ULightCamsModeAsset* C = LightCamsTest::MakeMode(200.0f, 0.5f);
+		ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(A, { B, C });
 		FLightCamsTransition Wildcard;
 		Wildcard.To = B;
 		Wildcard.BlendTime = 0.8f;
@@ -31,7 +32,6 @@ TEST_CLASS_WITH_FLAGS(FLightCamsTransitionSpec, "LightCams.Transition",
 		Runtime.Evaluate(LightCamsTest::Context(0.1f), nullptr, Pose);
 		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(0.5f, Runtime.GetLive().Last().Weight)));
 
-		ULightCamsModeAsset* C = LightCamsTest::MakeMode(200.0f, 0.5f);
 		Runtime.GetResolver().Request(Requester, C, 2);
 		Runtime.Evaluate(LightCamsTest::Context(0.1f), nullptr, Pose);
 		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(0.2f, Runtime.GetLive().Last().Weight)));
@@ -47,7 +47,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsTransitionSpec, "LightCams.Transition",
 		ULightCamsModeAsset* B = LightCamsTest::MakeMode(
 			100.0f, 0.0f, ELightCamsTestStateType::State4, true, Key);
 		FLightCamsRuntime Runtime;
-		Runtime.SetRig(LightCamsTest::MakeRig(A));
+		Runtime.SetRig(LightCamsTest::MakeRig(A, { B }));
 		FLightCamsPose Pose;
 		Runtime.Evaluate(LightCamsTest::Context(0.1f), nullptr, Pose);
 		UObject* Requester = NewObject<ULightCamsTestObject>();

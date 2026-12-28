@@ -3,7 +3,7 @@
 #include "Misc/AutomationTest.h"
 #if WITH_AUTOMATION_TESTS
 #include "CQTest.h"
-#include "LightCamsSolverCollision.h"
+#include "LightCamsStages.h"
 #include "Support/LightCamsStageFixture.h"
 #include "Support/LightCamsTestHelpers.h"
 
@@ -50,7 +50,7 @@ namespace FLightCamsCollisionShareSpecPrivate
 			Placed->bSolvers = false;
 			FLightCamsSolver_Collision Solver;
 			Solver.Probes.AddDefaulted();
-			ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(Placed);
+			ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(Placed, { Orbit });
 			Rig->TeleportDistance = 0.0f;
 			Rig->Solvers.Add(TInstancedStruct<FLightCamsSolver>::Make<FLightCamsSolver_Collision>(Solver));
 			Runtime.SetRig(Rig);
@@ -70,7 +70,7 @@ using namespace FLightCamsCollisionShareSpecPrivate;
 TEST_CLASS_WITH_FLAGS(FLightCamsCollisionShareSpec, "LightCams.Collision.SolverShare",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 {
-	/** LCR-5 (K4): half way into a mode with collision the camera is already out of the wall, not half in it. */
+	/** Half way into a mode with collision the camera is already out of the wall, not half in it. */
 	TEST_METHOD(ABlendIntoCollisionNeverEntersTheWall)
 	{
 		FFixture Fixture;
@@ -84,7 +84,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsCollisionShareSpec, "LightCams.Collision.SolverS
 		}
 	}
 
-	/** LCR-5: while no live mode wants the solvers, nothing is swept, and they start over when one comes back. */
+	/** While no live mode wants the solvers, nothing is swept, and they start over when one comes back. */
 	TEST_METHOD(ALevelCameraAloneSweepsNothing)
 	{
 		FFixture Fixture;

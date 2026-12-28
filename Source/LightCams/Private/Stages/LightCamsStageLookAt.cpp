@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Aleksandr Kardakov. Licensed under the MIT License. See LICENSE.
 
-#include "LightCamsStageLookAt.h"
+#include "LightCamsStages.h"
 
 #include "Components/SceneComponent.h"
 #include "GameFramework/Actor.h"

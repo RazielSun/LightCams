@@ -6,8 +6,8 @@
 #include "CQTest.h"
 #include "Components/ActorTestSpawner.h"
 #include "GameFramework/Character.h"
-#include "LightCamsAdditives.h"
-#include "LightCamsPitchModifier.h"
+#include "LightCamsStages.h"
+#include "LightCamsPlayerCameraManager.h"
 #include "Support/LightCamsTestHelpers.h"
 
 namespace FLightCamsRecenterSpecPrivate

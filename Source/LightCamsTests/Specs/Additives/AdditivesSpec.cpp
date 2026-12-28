@@ -3,7 +3,7 @@
 #include "Misc/AutomationTest.h"
 #if WITH_AUTOMATION_TESTS
 #include "CQTest.h"
-#include "LightCamsAdditives.h"
+#include "LightCamsStages.h"
 #include "Support/LightCamsTestHelpers.h"
 
 namespace FLightCamsAdditivesSpecPrivate
@@ -211,6 +211,22 @@ TEST_CLASS_WITH_FLAGS(FLightCamsAdditivesSpec, "LightCams.Additives",
 		ASSERT_THAT(IsTrue(Evaluate(Runtime, Step).Rotation.IsZero()));
 		FLightCamsPose Base;
 		ASSERT_THAT(IsTrue(Runtime.TryGetBasePose(Base) && Base.Rotation.IsZero()));
+	}
+
+	TEST_METHOD(TraumaHoldsItsShakeOnAZeroTimeRead)
+	{
+		FLightCamsRuntime Runtime;
+		ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(LightCamsTest::MakeMode(0.0f));
+		FLightCamsAdditive_Trauma Trauma;
+		Trauma.MaxAngles = FRotator(4.0, 3.0, 2.0);
+		Rig->Additives.Add(TInstancedStruct<FLightCamsAdditive>::Make<FLightCamsAdditive_Trauma>(Trauma));
+		Runtime.SetRig(Rig);
+		Runtime.AddTrauma(1.0f);
+		for (int32 Frame = 0; Frame < 3; ++Frame) { Evaluate(Runtime, Step); }
+		const FLightCamsPose First = Evaluate(Runtime, 0.0f);
+		const FLightCamsPose Second = Evaluate(Runtime, 0.0f);
+		ASSERT_THAT(IsFalse(First.Rotation.IsNearlyZero(1.e-3), *First.Rotation.ToString()));
+		ASSERT_THAT(IsTrue(First.Rotation.Equals(Second.Rotation, 1.e-4)));
 	}
 
 	TEST_METHOD(TraumaScaleParameterZeroTurnsTheShakeOff)

@@ -55,6 +55,11 @@ public:
 	virtual ~FLightCamsWorldSweeper() override;
 
 	void SetWorld(UWorld* InWorld);
+	/**
+	 * Actors every sweep of this sweeper goes through until the next call (an empty list clears): geometry the camera's
+	 * target is passing through on purpose, such as the obstacle of a climb.
+	 */
+	void SetIgnoredActors(TConstArrayView<const AActor*> Actors);
 	void ResetCounters() { QueryCount = 0; }
 	uint64 GetQueryCount() const { return QueryCount; }
 	virtual bool Sweep(const FLightCamsSweepRequest& Request, FLightCamsSweepHit& OutHit) override;
@@ -72,5 +77,6 @@ private:
 	TWeakObjectPtr<UWorld> World;
 	TArray<FHitResult> Hits;
 	TArray<FRememberedPawn, TInlineAllocator<4>> RememberedPawns;
+	TArray<TWeakObjectPtr<const AActor>, TInlineAllocator<4>> IgnoredActors;
 	uint64 QueryCount = 0;
 };

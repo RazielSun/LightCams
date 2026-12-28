@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Aleksandr Kardakov. Licensed under the MIT License. See LICENSE.
 
-#include "LightCamsStageDrive.h"
+#include "LightCamsStages.h"
 
-#include "LightCamsTarget.h"
+#include "LightCamsTypes.h"
 
 namespace LightCamsDrivePrivate
 {
@@ -124,6 +124,10 @@ void FLightCamsStage_Drive::Evaluate(const FLightCamsContext& Context, void* Sta
 		{
 			Typed->Value = Target;
 			Typed->bStarted = true;
+		}
+		else if (Context.DeltaTime > 0.0f && bCriticallyDamped)
+		{
+			FMath::CriticallyDampedSmoothing(Typed->Value, Typed->Rate, Target, 0.0f, Context.DeltaTime, SmoothTime);
 		}
 		else if (Context.DeltaTime > 0.0f)
 		{

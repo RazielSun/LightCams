@@ -6,7 +6,7 @@
 #include "Components/ActorTestSpawner.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
-#include "LightCamsStagePivot.h"
+#include "LightCamsStages.h"
 #include "Support/LightCamsStageFixture.h"
 #include "Support/LightCamsTestHelpers.h"
 

@@ -5,11 +5,7 @@
 #include "CQTest.h"
 #include "Components/ActorTestSpawner.h"
 #include "GameFramework/Pawn.h"
-#include "LightCamsAdditives.h"
-#include "LightCamsSolverCollision.h"
-#include "LightCamsStageOrbit.h"
-#include "LightCamsStagePivot.h"
-#include "LightCamsStagePivotDamping.h"
+#include "LightCamsStages.h"
 #include "Support/LightCamsTestHelpers.h"
 
 namespace FLightCamsValidationSpecPrivate
@@ -301,7 +297,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsValidationSpec, "LightCams.Validation",
 		FLightCamsRuntime Runtime;
 		ULightCamsModeAsset* Good = LightCamsTest::MakeMode(10.0f);
 		ULightCamsModeAsset* Bad = LightCamsTest::MakeMode(20.0f);
-		Runtime.SetRig(LightCamsTest::MakeRig(Good));
+		Runtime.SetRig(LightCamsTest::MakeRig(Good, { Bad }));
 		FLightCamsPose Pose;
 		ASSERT_THAT(IsTrue(Runtime.Evaluate(LightCamsTest::Context(0.1f), nullptr, Pose)));
 		UObject* Requester = NewObject<ULightCamsTestObject>();

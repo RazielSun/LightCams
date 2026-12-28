@@ -10,7 +10,6 @@
 class UArrowComponent;
 class UBoxComponent;
 class ULightCamsComponent;
-class ULightCamsModeAsset;
 
 /**
  * A parameter a hint overrides while it applies: from the value below at its border to Value from BlendDistance deep on.
@@ -29,7 +28,7 @@ struct LIGHTCAMS_API FLightCamsHintParam
 
 /**
  * Level-placed camera hint. While a local player's LightCams camera frames a target inside the box, the hint requests
- * Mode on that camera (the hint is the requester) and writes Params blended by how deep the target is. EnterDelay and
+ * its rig's ModeTag mode on that camera (the hint is the requester) and writes Params blended by how deep the target is. EnterDelay and
  * ExitDelay keep a target walking along the border from toggling it; the mode's MinActiveTime holds the picture.
  * Overlapping hints each request their mode, the resolver picks by priority; two hints overriding one parameter apply in
  * priority order, at equal priority the one applied first goes under. Gameplay requests above Priority beat the hint.
@@ -42,8 +41,11 @@ class LIGHTCAMS_API ALightCamsHint : public AActor
 public:
 	ALightCamsHint();
 
-	/** Requested while the hint applies; none only writes Params. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Hint") TObjectPtr<ULightCamsModeAsset> Mode = nullptr;
+	/**
+	 * The camera rig's mode of this tag, requested while the hint applies (ULightCamsComponent::RequestModeByTag); a rig
+	 * without it gets no request. None only writes Params.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Hint") FGameplayTag ModeTag;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Hint") int32 Priority = 0;
 	/** Seconds the target must stay inside before the hint applies. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Hint", meta=(ClampMin=0)) float EnterDelay = 0.0f;
@@ -58,11 +60,16 @@ public:
 	/** Seconds the view keeps turning toward Attention; zero stops once it faces it. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Hint", meta=(ClampMin=0)) float AttentionDuration = 0.0f;
 	/**
-	 * CameraPoint is the anchor of the hint's Mode request: a LookAt Mode places the camera there for as long as the
-	 * mode is live, also while it blends out or its MinActiveTime holds it after the target left. Without a Mode the
+	 * CameraPoint is the anchor of the hint's mode request: a LookAt mode places the camera there for as long as the
+	 * mode is live, also while it blends out or its MinActiveTime holds it after the target left. Without a ModeTag the
 	 * point is lent to the component (SetAnchor) while the hint applies.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Hint") bool bAnchorCamera = false;
+	/**
+	 * A parameter above 0.5 on the camera holds the hint off: the target counts as outside, so an applied hint lets go
+	 * after ExitDelay and a new one does not apply (combat, a scripted state). None never blocks.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Hint") FGameplayTag BlockParam;
 
 	UBoxComponent* GetArea() const { return Area; }
 	USceneComponent* GetCameraPoint() const { return CameraPoint; }

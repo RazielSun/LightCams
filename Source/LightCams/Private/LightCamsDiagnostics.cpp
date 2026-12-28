@@ -132,7 +132,7 @@ namespace LightCamsDiagnostics
 			Hints->GetApplied(&Component, Applied);
 			for (const ALightCamsHint* Hint : Applied)
 			{
-				OutLines.Add(FString::Printf(TEXT("hint %s -> %s"), *Hint->GetName(), *GetNameSafe(Hint->Mode)));
+				OutLines.Add(FString::Printf(TEXT("hint %s -> %s"), *Hint->GetName(), *Hint->ModeTag.ToString()));
 			}
 		}
 		OutLines.Add(FString::Printf(TEXT("queries %llu, evaluations %llu"), static_cast<unsigned long long>(Component.GetCollisionQueryCount()),

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Aleksandr Kardakov. Licensed under the MIT License. See LICENSE.
 
-#include "LightCamsPresets.h"
+#include "LightCamsBuild.h"
 
 #include "Camera/CameraComponent.h"
 #include "Camera/CameraTypes.h"
@@ -9,14 +9,8 @@
 #include "GameFramework/Controller.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/SpringArmComponent.h"
-#include "LightCamsAdditives.h"
-#include "LightCamsSolverCollision.h"
-#include "LightCamsStageOrbit.h"
-#include "LightCamsStagePivot.h"
-#include "LightCamsStageDrive.h"
-#include "LightCamsStageLookAt.h"
-#include "LightCamsStagePivotDamping.h"
-#include "LightCamsTarget.h"
+#include "LightCamsStages.h"
+#include "LightCamsTypes.h"
 
 namespace LightCamsPresetsPrivate
 {

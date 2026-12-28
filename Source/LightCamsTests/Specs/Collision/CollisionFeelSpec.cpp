@@ -4,7 +4,7 @@
 #if WITH_AUTOMATION_TESTS
 #include "CQTest.h"
 #include "GameFramework/Character.h"
-#include "LightCamsSolverCollision.h"
+#include "LightCamsStages.h"
 #include "Support/LightCamsStageFixture.h"
 #include "Support/LightCamsTestHelpers.h"
 
@@ -92,6 +92,19 @@ TEST_CLASS_WITH_FLAGS(FLightCamsCollisionFeelSpec, "LightCams.Collision.Feel",
 		// The view keeps looking at the target from the steered spot.
 		ASSERT_THAT(IsTrue(FVector::DotProduct(Pose.Rotation.Vector(), -Arm) > 0.99));
 		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(Pose.Location.Z, Pose.Pivot.Z, 1.0)));
+	}
+
+	TEST_METHOD(ZeroDeltaReadKeepsTheSteering)
+	{
+		FFixture Fixture(SteeringSolver());
+		Fixture.Sweeper.Blocks = &WallWithGapToTheSide;
+		FLightCamsPose Steered;
+		for (int32 Frame = 0; Frame < 120; ++Frame) { Steered = Fixture.Solve(); }
+		ASSERT_THAT(IsTrue(Fixture.State.SteerYaw != 0.0f));
+		Fixture.Stage.Context.DeltaTime = 0.0f;
+		const FLightCamsPose Paused = Fixture.Solve();
+		ASSERT_THAT(IsTrue(Paused.Location.Equals(Steered.Location, 1.0), *FString::Printf(TEXT("%s vs %s"), *Paused.Location.ToString(), *Steered.Location.ToString())));
+		ASSERT_THAT(IsTrue(Paused.Rotation.Equals(Steered.Rotation, 0.1f)));
 	}
 
 	TEST_METHOD(SteeringIsOffByDefaultAndInCombat)

@@ -42,7 +42,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsResolverSpec, "LightCams.Resolver",
 		FLightCamsResolver Resolver;
 		ULightCamsModeAsset* Default = LightCamsTest::MakeMode(10.0f);
 		ULightCamsModeAsset* BuiltIn = LightCamsTest::MakeMode(20.0f);
-		ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(Default);
+		ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(Default, { BuiltIn });
 		UObject* Requester = NewObject<ULightCamsTestObject>();
 		ASSERT_THAT(IsTrue(Resolver.Request(Requester, BuiltIn, 1)));
 		Requester->MarkAsGarbage();
@@ -61,7 +61,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsResolverSpec, "LightCams.Resolver",
 		UObject* Requester = NewObject<ULightCamsTestObject>();
 		ULightCamsModeAsset* Requested = LightCamsTest::MakeMode(10.0f);
 		ULightCamsModeAsset* Default = LightCamsTest::MakeMode(20.0f);
-		ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(Default);
+		ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(Default, { Requested });
 		ASSERT_THAT(IsTrue(Resolver.Request(Requester, Requested, 1)));
 		Requested->BlendIn = -1.0f;
 		// Runtime edits of validated assets announce themselves; editor edits do it in PostEditChangeProperty.

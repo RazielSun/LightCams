@@ -166,7 +166,8 @@ private:
 		TWeakObjectPtr<const AActor> ViewTarget;
 	};
 
-	TArray<FRow> Adopted;
+	/** Shared rows: Apply and Tick hold one across camera callbacks that may adopt (grow the array) or release it. */
+	TArray<TSharedRef<FRow>> Adopted;
 	TArray<FSeenView> SeenViews;
 	/** AdoptPlayers without a game instance (bare test worlds); otherwise the game instance's ULightCamsAdoptionTravel keeps it. */
 	UPROPERTY(Transient) TObjectPtr<ULightCamsRigAsset> LocalPlayerRig = nullptr;
@@ -182,6 +183,7 @@ private:
 
 	FRow* FindRow(const AActor* Target);
 	const FRow* FindRow(const AActor* Target) const;
+	TSharedPtr<FRow> FindShared(const AActor* Target) const;
 	/** The state Row should be in now: Suspended while anything suspends it, else Adopted when a local player has it. */
 	ELightCamsAdoptionState DesiredState(FRow& Row) const;
 	/** Moves Row to DesiredState; bAgain applies an adopted row again (Adopt). Returns the component when adopted. */

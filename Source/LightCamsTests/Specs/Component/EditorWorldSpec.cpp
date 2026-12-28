@@ -13,7 +13,7 @@
 TEST_CLASS_WITH_FLAGS(FLightCamsEditorWorldSpec, "LightCams.Component.EditorWorld",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 {
-	/** LCR-4: the editor's camera preview of a placed pawn asks for its view; the instance in the level must not change. */
+	/** The editor's camera preview of a placed pawn asks for its view; the instance in the level must not change. */
 	TEST_METHOD(AViewOutsideAGameWorldLeavesThePlacedComponentAlone)
 	{
 		const FName Name = MakeUniqueObjectName(nullptr, UWorld::StaticClass(), TEXT("LightCamsEditorWorldSpec"), EUniqueObjectNameOptions::GloballyUnique);

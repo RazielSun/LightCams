@@ -3,7 +3,7 @@
 #include "Misc/AutomationTest.h"
 #if WITH_AUTOMATION_TESTS
 #include "CQTest.h"
-#include "LightCamsStagePivot.h"
+#include "LightCamsStages.h"
 #include "Support/LightCamsStageFixture.h"
 #include "Support/LightCamsTestHelpers.h"
 
@@ -31,7 +31,7 @@ namespace FLightCamsPitchSpecPrivate
 		FSetup(float AMin, float AMax, float BMin, float BMax, float Speed = 180.0f)
 			: A(MakeLimitedMode(AMin, AMax)), B(MakeLimitedMode(BMin, BMax))
 		{
-			ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(A);
+			ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(A, { B });
 			Rig->PitchLimitBlendSpeed = Speed;
 			Runtime.SetRig(Rig);
 			Runtime.Evaluate(LightCamsTest::Context(0.0f), nullptr, Pose);
@@ -132,7 +132,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsPitchSpec, "LightCams.Pitch",
 		B->PitchMin = -60.0f;
 		B->PitchMax = 60.0f;
 		FLightCamsRuntime Runtime;
-		Runtime.SetRig(LightCamsTest::MakeRig(A));
+		Runtime.SetRig(LightCamsTest::MakeRig(A, { B }));
 		FLightCamsContext Context = Fixture.Context;
 		Context.ControlRotation = FRotator(85.0, 10.0, 0.0);
 		FLightCamsPose Pose;

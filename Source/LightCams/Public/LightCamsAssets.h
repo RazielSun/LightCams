@@ -35,6 +35,21 @@ enum class ELightCamsBlendFunction : uint8
 	EaseInOut
 };
 
+/** How a camera blends from one mode to the next. */
+UENUM(BlueprintType)
+enum class ELightCamsBlendModel : uint8
+{
+	/** Every live mode is evaluated and the poses are mixed by weight. */
+	Stack,
+	/**
+	 * Only the top mode is evaluated. On a change the gap between the shown pose and the new mode's pose is kept as an
+	 * offset (location in the new pose's frame, rotation as a quaternion, FOV) and eased to zero over the blend time,
+	 * so an interruption starts again from what is on screen and never pops. A mode that comes back while it still
+	 * owns a share s eases over (1 - s) of its time, at least a quarter. Mode weights still report the shares.
+	 */
+	OffsetDecay
+};
+
 USTRUCT(BlueprintType)
 struct LIGHTCAMS_API FLightCamsTransition
 {
@@ -103,6 +118,12 @@ public:
 	 */
 	UPROPERTY(EditAnywhere, Category="Mode") bool bSolvers = true;
 	/**
+	 * While this mode is on top, the player's look input does not turn control rotation: the camera manager records it
+	 * (FLightCamsLookInput) and drops it. For a camera placed in the level, whose picture ignores control rotation, so
+	 * "forward" does not turn unseen. A mode pushed above it (aiming) gets look back at once.
+	 */
+	UPROPERTY(EditAnywhere, Category="Mode") bool bBlockLook = false;
+	/**
 	 * Seconds this mode stays on top once pushed, whatever the requests do meanwhile, unless a request with a higher
 	 * priority than the one that pushed it arrives. Against flicker at zone borders and fast gameplay toggles.
 	 */
@@ -152,12 +173,19 @@ class LIGHTCAMS_API ULightCamsRigAsset : public UDataAsset
 
 public:
 	UPROPERTY(EditAnywhere, Category="Modes") TObjectPtr<ULightCamsModeAsset> DefaultMode = nullptr;
+	/**
+	 * The other modes a camera on this rig runs: RequestMode accepts only these, the default mode and the transition
+	 * modes (HasMode). A tagged one is also found by RequestModeByTag (FindMode).
+	 */
+	UPROPERTY(EditAnywhere, Category="Modes") TArray<TObjectPtr<ULightCamsModeAsset>> Modes;
 	UPROPERTY(EditAnywhere, Category="Modes") TArray<FLightCamsTransition> Transitions;
 	UPROPERTY(EditAnywhere, Category="Solvers") TArray<TInstancedStruct<FLightCamsSolver>> Solvers;
 	UPROPERTY(EditAnywhere, Category="Additives") TArray<TInstancedStruct<FLightCamsAdditive>> Additives;
 	UPROPERTY(EditAnywhere, Category="Pitch") float PitchLimitBlendSpeed = 180.0f;
 	/** How far ahead of each pose its aim point lies for AimPoint blends (cm). */
 	UPROPERTY(EditAnywhere, Category="Modes") float BlendAimDistance = 2000.0f;
+	/** How a mode change reaches the picture (ELightCamsBlendModel). */
+	UPROPERTY(EditAnywhere, Category="Modes") ELightCamsBlendModel BlendModel = ELightCamsBlendModel::Stack;
 	/**
 	 * A target that moves farther than this between two evaluations, beyond what its own velocity covers in that step,
 	 * has teleported: the camera's state (lag, springs, blends) restarts at the new place instead of trailing from the
@@ -165,8 +193,13 @@ public:
 	 */
 	UPROPERTY(EditAnywhere, Category="Modes", meta=(ClampMin=0)) float TeleportDistance = 1000.0f;
 
+	/** The rig's mode with exactly this tag: the default mode, then Modes, then the transition modes; null if none. */
+	ULightCamsModeAsset* FindMode(FGameplayTag ModeTag) const;
+	/** True for the default mode, a listed mode or a transition's mode: the only modes a camera on this rig runs. */
+	bool HasMode(const ULightCamsModeAsset* Mode) const;
+
 	FLightCamsValidationResult ValidateRuntime() const;
-	/** ValidateRuntime plus duplicate mode tags across the rig's default and transition modes. */
+	/** ValidateRuntime plus duplicate mode tags across the rig's default, listed and transition modes. */
 	FLightCamsValidationResult ValidateAuthoring() const;
 	/** ValidateRuntime().bValid computed once per dependency key (this rig's revision and its modes'). */
 	bool IsRuntimeValid() const;
@@ -185,6 +218,9 @@ public:
 #endif
 
 private:
+	/** Every mode the rig names once, in FindMode's order: default, Modes, transitions. Nulls included. */
+	TArray<ULightCamsModeAsset*, TInlineAllocator<16>> GetAllModes() const;
+
 	uint32 Revision = 1;
 	mutable uint32 ValidatedGeneration = 0;
 	mutable uint64 ValidatedKey = 0;

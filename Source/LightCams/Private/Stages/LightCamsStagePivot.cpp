@@ -1,11 +1,13 @@
 // Copyright (c) 2026 Aleksandr Kardakov. Licensed under the MIT License. See LICENSE.
 
-#include "LightCamsStagePivot.h"
+#include "LightCamsStages.h"
+
+#include "LightCamsSpring.h"
 
 #include "Components/SceneComponent.h"
 #include "GameFramework/Actor.h"
 #include "LightCamsLog.h"
-#include "LightCamsTarget.h"
+#include "LightCamsTypes.h"
 
 namespace FLightCamsStagePivotPrivate
 {
@@ -74,7 +76,7 @@ void FLightCamsStage_Pivot::Evaluate(const FLightCamsContext& Context, void* Sta
 	}
 	if (!bHaveSocket)
 	{
-		Pivot = Info.EyePivot;
+		Pivot = Anchor == ELightCamsPivotAnchor::Feet ? FeetPivot(Context, Info, Typed) : Info.EyePivot;
 	}
 	Pose.Pivot = Pivot;
 	Pose.Location = Pivot;
@@ -92,8 +94,46 @@ void FLightCamsStage_Pivot::Evaluate(const FLightCamsContext& Context, void* Sta
 	}
 }
 
+void FLightCamsStage_Pivot::StepDrop(float& Value, float& Speed, const float Target, const float SettleTime, const float DeltaTime)
+{
+	if (SettleTime <= 0.0f)
+	{
+		Value = Target;
+		Speed = 0.0f;
+		return;
+	}
+	// 95 % of the way after SettleTime.
+	LightCamsSpring::Step(Value, Speed, Target, LightCamsSpring::NinetyFivePercent / SettleTime, DeltaTime);
+}
+
+FVector FLightCamsStage_Pivot::FeetPivot(const FLightCamsContext& Context, const FLightCamsTargetInfo& Info, FLightCamsPivotState* Typed) const
+{
+	const float TargetDrop = CrouchDrop * Info.Stance;
+	float Drop = TargetDrop;
+	if (Typed)
+	{
+		if (!Typed->bDropStarted)
+		{
+			Typed->Drop = TargetDrop;
+			Typed->DropSpeed = 0.0f;
+			Typed->bDropStarted = true;
+		}
+		else if (Context.DeltaTime > 0.0f)
+		{
+			StepDrop(Typed->Drop, Typed->DropSpeed, TargetDrop, CrouchSettleTime, Context.DeltaTime);
+		}
+		Drop = Typed->Drop;
+	}
+	return Info.Feet + Info.Up * ((PivotHeight - Drop) * Info.Scale);
+}
+
 FLightCamsValidationResult FLightCamsStage_Pivot::Validate() const
 {
+	if (!FMath::IsFinite(PivotHeight) || PivotHeight < 0.0f || !FMath::IsFinite(CrouchDrop) || !FMath::IsFinite(CrouchSettleTime)
+		|| CrouchSettleTime < 0.0f)
+	{
+		return FLightCamsValidationResult::Invalid(TEXT("Pivot feet anchor height, drop or settle time is invalid"));
+	}
 	return !FixedRotation.ContainsNaN() && FMath::Abs(FixedRotation.Pitch) <= 90.0 && !SocketOffset.ContainsNaN()
 		? FLightCamsValidationResult::Valid()
 		: FLightCamsValidationResult::Invalid(TEXT("Pivot fixed rotation is invalid"));
@@ -101,6 +141,10 @@ FLightCamsValidationResult FLightCamsStage_Pivot::Validate() const
 
 FLightCamsValidationResult FLightCamsStage_CrouchOffset::Validate() const
 {
+	if (!FMath::IsFinite(OffsetScale) || OffsetScale < 0.0f)
+	{
+		return FLightCamsValidationResult::Invalid(TEXT("CrouchOffset offset scale is invalid"));
+	}
 	return FMath::IsFinite(BlendMultiplier) && BlendMultiplier >= 0.0f
 		? FLightCamsValidationResult::Valid()
 		: FLightCamsValidationResult::Invalid(TEXT("CrouchOffset blend multiplier is invalid"));
@@ -112,7 +156,15 @@ void FLightCamsStage_CrouchOffset::Evaluate(const FLightCamsContext& Context, vo
 	if (Context.DeltaTime > 0.0f)
 	{
 		FLightCamsTargetInfo Scratch;
-		const float NewTarget = LightCamsTarget::Get(Context, Scratch).CrouchOffset;
+		const float NewTarget = LightCamsTarget::Get(Context, Scratch).CrouchOffset * OffsetScale;
+		if (!Crouch.bStarted)
+		{
+			// A mode pushed while crouched blended its own descent from standing while the mode blended in: Aim rose and
+			// dipped. A fresh state takes the stance as it is; only stance changes after that are smoothed.
+			Crouch.bStarted = true;
+			Crouch.InitialOffset = Crouch.CurrentOffset = Crouch.TargetOffset = NewTarget;
+			Crouch.BlendPct = 1.0f;
+		}
 		if (NewTarget != Crouch.TargetOffset)
 		{
 			Crouch.InitialOffset = Crouch.CurrentOffset;

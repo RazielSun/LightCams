@@ -4,7 +4,7 @@
 #if WITH_AUTOMATION_TESTS
 #include "CQTest.h"
 #include "Components/ActorTestSpawner.h"
-#include "LightCamsSolverCollision.h"
+#include "LightCamsStages.h"
 #include "LightCamsViewControl.h"
 #include "Support/LightCamsStageFixture.h"
 #include "Support/LightCamsTestHelpers.h"
@@ -132,6 +132,26 @@ TEST_CLASS_WITH_FLAGS(FLightCamsViewControlSpec, "LightCams.ViewControl",
 		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(Look.TimeSince, 0.4f, 1.0e-4f)));
 		// Unknown once no manager has processed the view for more than a frame.
 		ASSERT_THAT(IsFalse(Control.GetLookInput(16).bKnown));
+	}
+
+	TEST_METHOD(ABlockingTopModeRecordsTheLookButDropsItAndTheModeAboveGetsItBack)
+	{
+		FLightCamsViewControl Control;
+		ULightCamsModeAsset* Placed = LightCamsTest::MakeMode(0.0f);
+		Placed->bBlockLook = true;
+		FLightCamsViewControl::FInputs Inputs;
+		Inputs.TopMode = Placed;
+		FRotator Delta(1.0, 2.0, 0.0);
+		ASSERT_THAT(IsFalse(Control.Process(Inputs, 0.1f, FRotator::ZeroRotator, Delta, 10)));
+		ASSERT_THAT(IsTrue(Delta.IsZero()));
+		// The player still looked: what reads the look input (collision steering) sees it.
+		const FLightCamsLookInput Look = Control.GetLookInput(10);
+		ASSERT_THAT(IsTrue(Look.bKnown && Look.TimeSince == 0.0f && Look.LastYawSign == 1));
+		// Aiming pushes an ordinary mode on top: look turns the view again.
+		Inputs.TopMode = LightCamsTest::MakeMode(0.0f);
+		Delta = FRotator(1.0, 2.0, 0.0);
+		Control.Process(Inputs, 0.1f, FRotator::ZeroRotator, Delta, 11);
+		ASSERT_THAT(IsTrue(Delta.Equals(FRotator(1.0, 2.0, 0.0))));
 	}
 };
 

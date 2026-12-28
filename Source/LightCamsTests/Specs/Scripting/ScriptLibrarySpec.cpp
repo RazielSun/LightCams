@@ -3,8 +3,8 @@
 #include "Misc/AutomationTest.h"
 #if WITH_AUTOMATION_TESTS
 #include "CQTest.h"
-#include "LightCamsScriptLibrary.h"
-#include "LightCamsStagePivot.h"
+#include "LightCamsBuild.h"
+#include "LightCamsStages.h"
 
 TEST_CLASS_WITH_FLAGS(FLightCamsScriptLibrarySpec, "LightCams.Scripting",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)

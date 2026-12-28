@@ -126,7 +126,12 @@ void ULightCamsHintSubsystem::UpdateCamera(ULightCamsComponent& Component, float
 		{
 			return Candidate.Hint.Get() == Hint && Candidate.Component.Get() == &Component;
 		});
-		const float Depth = Hint->GetDepth(Location);
+		float Depth = Hint->GetDepth(Location);
+		if (Hint->BlockParam.IsValid() && Component.GetParam(Hint->BlockParam) > 0.5f)
+		{
+			// Held off: the target counts as outside, whatever the box says.
+			Depth = FMath::Min(Depth, -UE_KINDA_SMALL_NUMBER);
+		}
 		if (!State)
 		{
 			if (Depth < 0.0f)
@@ -151,10 +156,10 @@ void ULightCamsHintSubsystem::UpdateCamera(ULightCamsComponent& Component, float
 		{
 			State->bApplied = true;
 			USceneComponent* Point = Hint->bAnchorCamera ? Hint->GetCameraPoint() : nullptr;
-			if (Hint->Mode)
+			if (Hint->ModeTag.IsValid())
 			{
 				// The camera point goes with the request: overlapping hints each keep their own.
-				Component.RequestMode(Hint, Hint->Mode, Hint->Priority, Point);
+				Component.RequestModeByTag(Hint, Hint->ModeTag, Hint->Priority, Point);
 			}
 			else if (Point)
 			{

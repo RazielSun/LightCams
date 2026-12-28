@@ -7,8 +7,8 @@
 #include "Components/ActorTestSpawner.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
-#include "LightCamsAdditives.h"
-#include "LightCamsPitchModifier.h"
+#include "LightCamsStages.h"
+#include "LightCamsPlayerCameraManager.h"
 #include "Support/LightCamsTestHelpers.h"
 
 namespace FLightCamsEventSpecPrivate

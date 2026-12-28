@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Aleksandr Kardakov. Licensed under the MIT License. See LICENSE.
 
-#include "LightCamsStagePivotDamping.h"
+#include "LightCamsStages.h"
 
 namespace FLightCamsStagePivotDampingPrivate
 {

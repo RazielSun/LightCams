@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Getting started
+    url: https://github.com/RazielSun/LightCams/blob/main/docs/getting-started.md
+    about: Setups for the common cameras, before you open an issue

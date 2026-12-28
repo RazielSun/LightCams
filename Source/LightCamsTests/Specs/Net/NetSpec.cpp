@@ -27,7 +27,7 @@
 #include "LightCamsAdoption.h"
 #include "LightCamsComponent.h"
 #include "LightCamsLog.h"
-#include "LightCamsPresets.h"
+#include "LightCamsBuild.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "UObject/StrongObjectPtr.h"
@@ -520,6 +520,12 @@ NETWORK_TEST_CLASS(FLightCamsNetLifecycleSpec, "LightCams.Net.Lifecycle")
 				// A pawn spawned outside the game's own flow may have no view of its own (Lyra's camera needs the hero's
 				// pawn data and reports the origin): there is nothing to mimic, so this host cannot run the probe.
 				TInlineComponentArray<UCameraComponent*> Cameras(Respawned.Get());
+				// A pawn without a camera (the engine's DefaultPawn in an empty project) has no camera to mimic either.
+				if (!Cameras.ContainsByPredicate([](const UCameraComponent* Camera) { return Camera->IsActive(); }))
+				{
+					bNoTemplateView = true;
+					TestRunner->AddWarning(FString::Printf(TEXT("%s has no active camera: respawn probe skipped on this host"), *Respawned->GetName()));
+				}
 				for (UCameraComponent* Camera : Cameras)
 				{
 					FMinimalViewInfo Own;

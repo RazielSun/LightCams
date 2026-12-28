@@ -1,18 +1,11 @@
 // Copyright (c) 2026 Aleksandr Kardakov. Licensed under the MIT License. See LICENSE.
 
-#include "LightCamsAdditives.h"
+#include "LightCamsStages.h"
+
+#include "LightCamsSpring.h"
 
 namespace LightCamsAdditivesPrivate
 {
-	/** Exact step of x'' = -2w x' - w^2 x, so the result does not depend on how the time is split into frames. */
-	void StepAxis(double Omega, double Dt, double& Position, double& Velocity)
-	{
-		const double Decay = FMath::Exp(-Omega * Dt);
-		const double Carry = Velocity + Omega * Position;
-		Position = Decay * (Position + Carry * Dt);
-		Velocity = Decay * (Velocity - Omega * Carry * Dt);
-	}
-
 	double& Axis(FRotator& Rotator, int32 Index)
 	{
 		return Index == 0 ? Rotator.Pitch : (Index == 1 ? Rotator.Yaw : Rotator.Roll);
@@ -62,7 +55,7 @@ void FLightCamsAdditive_ViewKick::Apply(const FLightCamsContext& Context, void* 
 			double& Velocity = LightCamsAdditivesPrivate::Axis(Typed.Velocity, Index);
 			Velocity += LightCamsAdditivesPrivate::Axis(Typed.PendingVelocity, Index);
 			LightCamsAdditivesPrivate::Axis(Typed.PendingVelocity, Index) = 0.0;
-			LightCamsAdditivesPrivate::StepAxis(Frequency, Context.DeltaTime, Position, Velocity);
+			LightCamsSpring::Step(Position, Velocity, 0.0, Frequency, Context.DeltaTime);
 			bAtRest = bAtRest && FMath::Abs(Position) < RestThreshold && FMath::Abs(Velocity) < RestThreshold;
 		}
 		if (bAtRest)
@@ -172,22 +165,26 @@ bool FLightCamsAdditive_Trauma::HandleEvent(void* State, const FLightCamsEvent& 
 void FLightCamsAdditive_Trauma::Apply(const FLightCamsContext& Context, void* State, FLightCamsPose& Pose) const
 {
 	FLightCamsTraumaState& Typed = *GetState<FLightCamsTraumaState>(State);
-	if (Context.DeltaTime <= 0.0f)
+	// A zero-time read advances nothing but still shows the shake held, as kick and punch hold their offset.
+	const bool bAdvance = Context.DeltaTime > 0.0f;
+	if (bAdvance)
 	{
-		return;
+		Typed.Trauma = FMath::Clamp(Typed.Trauma + Typed.Pending, 0.0f, 1.0f);
+		Typed.Pending = 0.0f;
 	}
-	Typed.Trauma = FMath::Clamp(Typed.Trauma + Typed.Pending, 0.0f, 1.0f);
-	Typed.Pending = 0.0f;
 	if (Typed.Trauma <= 0.0f)
 	{
 		// At rest the clock restarts, so the same hit always plays the same shake.
-		Typed.Time = 0.0f;
+		Typed.Time = bAdvance ? 0.0f : Typed.Time;
 		return;
 	}
-	Typed.Time += Context.DeltaTime;
 	const float Scale = ScaleParam.IsValid() && Context.Params ? FMath::Clamp(Context.Params->Get(ScaleParam, 1.0f), 0.0f, 10.0f) : 1.0f;
 	const float Amount = FMath::Pow(Typed.Trauma, Exponent) * Scale;
-	Typed.Trauma = FMath::Max(0.0f, Typed.Trauma - DecayPerSecond * Context.DeltaTime);
+	if (bAdvance)
+	{
+		Typed.Time += Context.DeltaTime;
+		Typed.Trauma = FMath::Max(0.0f, Typed.Trauma - DecayPerSecond * Context.DeltaTime);
+	}
 	if (Amount <= 0.0f)
 	{
 		return;

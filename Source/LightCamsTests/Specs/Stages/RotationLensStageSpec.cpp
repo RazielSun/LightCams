@@ -3,7 +3,7 @@
 #include "Misc/AutomationTest.h"
 #if WITH_AUTOMATION_TESTS
 #include "CQTest.h"
-#include "LightCamsStagePivot.h"
+#include "LightCamsStages.h"
 #include "Support/LightCamsStageFixture.h"
 
 TEST_CLASS_WITH_FLAGS(FLightCamsRotationLensStageSpec, "LightCams.Stages.RotationLens",

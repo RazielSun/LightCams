@@ -3,7 +3,7 @@
 #include "Misc/AutomationTest.h"
 #if WITH_AUTOMATION_TESTS
 #include "CQTest.h"
-#include "LightCamsStagePivot.h"
+#include "LightCamsStages.h"
 #include "Support/LightCamsStageFixture.h"
 #include "Support/LightCamsTestTypes.h"
 
@@ -120,6 +120,8 @@ TEST_CLASS_WITH_FLAGS(FLightCamsPivotStageSpec, "LightCams.Stages.Pivot",
 		const float Delta = Fixture.Default().CrouchedEyeHeight - Fixture.Default().BaseEyeHeight;
 		FLightCamsStage_CrouchOffset Stage;
 		FLightCamsCrouchState State;
+		// A fresh state takes the stance it first sees: one standing frame, then the crouch blends.
+		{ FLightCamsPose Standing; Stage.Evaluate(Fixture.Context, &State, Standing); }
 		Fixture.SetCrouched(true);
 		for (int32 Frame = 1; Frame <= 15; ++Frame)
 		{
@@ -146,6 +148,8 @@ TEST_CLASS_WITH_FLAGS(FLightCamsPivotStageSpec, "LightCams.Stages.Pivot",
 		const float Delta = Fixture.Default().CrouchedEyeHeight - Fixture.Default().BaseEyeHeight;
 		FLightCamsStage_CrouchOffset Stage;
 		FLightCamsCrouchState State;
+		// A fresh state takes the stance it first sees: one standing frame, then the crouch blends.
+		{ FLightCamsPose Standing; Stage.Evaluate(Fixture.Context, &State, Standing); }
 		Fixture.SetCrouched(true);
 		FLightCamsPose Pose;
 		for (int32 Frame = 0; Frame < 6; ++Frame) { Stage.Evaluate(Fixture.Context, &State, Pose); }
@@ -162,6 +166,19 @@ TEST_CLASS_WITH_FLAGS(FLightCamsPivotStageSpec, "LightCams.Stages.Pivot",
 		Pose = FLightCamsPose();
 		Stage.Evaluate(Fixture.Context, &State, Pose);
 		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(Mid * (1.0f - Step * Stage.BlendMultiplier), Pose.Pivot.Z, 0.001f)));
+	}
+
+	// A mode pushed while crouched starts at the crouched offset instead of blending down from standing.
+	TEST_METHOD(AFreshStateStartsAtTheCurrentStance)
+	{
+		LightCamsTest::FStageFixture Fixture;
+		const float Delta = Fixture.Default().CrouchedEyeHeight - Fixture.Default().BaseEyeHeight;
+		FLightCamsStage_CrouchOffset Stage;
+		FLightCamsCrouchState State;
+		Fixture.SetCrouched(true);
+		FLightCamsPose Pose;
+		Stage.Evaluate(Fixture.Context, &State, Pose);
+		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(Delta, Pose.Pivot.Z, 0.001f), TEXT("a fresh crouch state blended from standing")));
 	}
 
 	TEST_METHOD(CrouchStateIsIsolatedPerArena)

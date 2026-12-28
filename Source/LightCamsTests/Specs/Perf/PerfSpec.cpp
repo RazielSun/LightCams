@@ -13,7 +13,7 @@
 #include "Misc/Paths.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
-#include "LightCamsPresets.h"
+#include "LightCamsBuild.h"
 #include "Support/LightCamsAllocCounter.h"
 #include "Support/LightCamsStageFixture.h"
 #include "Support/LightCamsTestHelpers.h"
@@ -92,7 +92,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsPerfSpec, "LightCams.Perf",
 		TArray<ULightCamsModeAsset*> Modes{ A, B, C };
 		FLightCamsRuntime Runtime;
 		FLightCamsPose Pose;
-		Warm(Runtime, LightCamsTest::MakeRig(A), Modes, Sweeper, Pose);
+		Warm(Runtime, LightCamsTest::MakeRig(A, Modes), Modes, Sweeper, Pose);
 		FLightCamsMemoryProbe Before;
 		Runtime.GetMemoryProbe(Before);
 		const uint64 StageBefore = Runtime.GetCounters().StageEvaluations;
@@ -160,7 +160,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsPerfSpec, "LightCams.Perf",
 	}
 
 	/**
-	 * LCR-6: the contract's "a warmed mode never allocates from LightCams during evaluation", counted. The shipped
+	 * The contract's "a warmed mode never allocates from LightCams during evaluation", counted. The shipped
 	 * third-person rig (orbit on curves, lag, collision with probes, the three additives) on a character, warmed, then
 	 * evaluated with every heap allocation of this thread counted; the sweeper is a fake that allocates nothing.
 	 */
@@ -217,7 +217,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsPerfSpec, "LightCams.Perf",
 		TArray<ULightCamsModeAsset*> Modes{ Mode(), Mode(), Mode(), Mode() };
 		FLightCamsRuntime Runtime;
 		FLightCamsPose Pose;
-		Warm(Runtime, LightCamsTest::MakeRig(Modes[0]), Modes, Sweeper, Pose);
+		Warm(Runtime, LightCamsTest::MakeRig(Modes[0], Modes), Modes, Sweeper, Pose);
 		TArray<UObject*> Requesters;
 		for (int32 Index = 0; Index < Modes.Num(); ++Index)
 		{

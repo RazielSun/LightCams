@@ -5,7 +5,7 @@
 #include "CQTest.h"
 #include "Components/ActorTestSpawner.h"
 #include "GameFramework/Pawn.h"
-#include "LightCamsAdditives.h"
+#include "LightCamsStages.h"
 #include "Support/LightCamsTestHelpers.h"
 
 namespace FLightCamsLayoutEditsSpecPrivate
@@ -122,7 +122,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsLayoutEditsSpec, "LightCams.Runtime.LayoutFollow
 		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(Fixture.Pose.Location.Y, 5.0)));
 	}
 
-	/** LCR-3: an event sent between a rig edit and the next evaluation reaches the new additive, not the old one's state. */
+	/** An event sent between a rig edit and the next evaluation reaches the new additive, not the old one's state. */
 	TEST_METHOD(AnEventAfterARetypedAdditiveReachesTheNewType)
 	{
 		FFixture Fixture;
@@ -142,7 +142,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsLayoutEditsSpec, "LightCams.Runtime.LayoutFollow
 		ASSERT_THAT(IsTrue(Shake > 0.01, TEXT("the trauma sent before the evaluation was lost")));
 	}
 
-	/** LCR-3: a retype nobody announced (no MarkModified) is caught before the event touches any state. */
+	/** A retype nobody announced (no MarkModified) is caught before the event touches any state. */
 	TEST_METHOD(AnEventAfterAnUnannouncedRetypeIsSafe)
 	{
 		FFixture Fixture;
@@ -157,7 +157,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsLayoutEditsSpec, "LightCams.Runtime.LayoutFollow
 		ASSERT_THAT(IsTrue(Fixture.Frame()));
 	}
 
-	/** LCR-3: an additive reset to None between frames turns the rig off for events too, instead of a failed check. */
+	/** An additive reset to None between frames turns the rig off for events too, instead of a failed check. */
 	TEST_METHOD(AnEventAfterAnEmptiedAdditiveIsRefused)
 	{
 		FFixture Fixture;
@@ -175,6 +175,8 @@ TEST_CLASS_WITH_FLAGS(FLightCamsLayoutEditsSpec, "LightCams.Runtime.LayoutFollow
 	{
 		FFixture Fixture;
 		ULightCamsModeAsset* Requested = LightCamsTest::MakeMode(200.0f, 0.5f, ELightCamsTestStateType::State4);
+		Fixture.Rig->Modes.Add(Requested);
+		Fixture.Rig->MarkModified();
 		UObject* Requester = NewObject<ULightCamsTestObject>();
 		Fixture.Frame();
 		Fixture.Runtime.GetResolver().Request(Requester, Requested, 1);

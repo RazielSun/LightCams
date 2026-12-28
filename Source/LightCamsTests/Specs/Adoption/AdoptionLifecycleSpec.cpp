@@ -8,6 +8,7 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Components/ActorTestSpawner.h"
 #include "Engine/Engine.h"
+#include "Engine/Level.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
@@ -80,7 +81,7 @@ using namespace FLightCamsAdoptionLifecycleSpecPrivate;
 TEST_CLASS_WITH_FLAGS(FLightCamsAdoptionLifecycleSpec, "LightCams.Adoption.Lifecycle",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 {
-	/** XR-12: a sequence's camera has the screen without LightCams in the way, and the view comes back fresh. */
+	/** A sequence's camera has the screen without LightCams in the way, and the view comes back fresh. */
 	TEST_METHOD(ASequenceCameraHasTheScreenAndTheViewComesBackFresh)
 	{
 		FPlayer Player;
@@ -105,7 +106,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsAdoptionLifecycleSpec, "LightCams.Adoption.Lifec
 		ASSERT_THAT(IsTrue(Back.Equals(FVector(11.0, 0.0, 0.0), 0.01), *FString::Printf(TEXT("the view came back at %s"), *Back.ToString())));
 	}
 
-	/** XR-12: a sequence that shows the pawn's own camera suspends the adoption; possession and AdoptPlayers wait. */
+	/** A sequence that shows the pawn's own camera suspends the adoption; possession and AdoptPlayers wait. */
 	TEST_METHOD(ASuspendedPawnShowsItsOwnCameraUntilTheLastResume)
 	{
 		FPlayer Player;
@@ -131,7 +132,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsAdoptionLifecycleSpec, "LightCams.Adoption.Lifec
 		ASSERT_THAT(IsNotNull(LightCamsOf(Player.Pawn)));
 	}
 
-	/** LCR-13: AdoptPlayers is the game instance's choice: the next world adopts its players too. */
+	/** AdoptPlayers is the game instance's choice: the next world adopts its players too. */
 	TEST_METHOD(AdoptingPlayersOutlivesTheWorld)
 	{
 		FActorTestSpawner First;
@@ -147,7 +148,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsAdoptionLifecycleSpec, "LightCams.Adoption.Lifec
 		Next.GetWorld().SetGameInstance(nullptr);
 	}
 
-	/** LCR-13: an actor seamless travel carries into the next world keeps its adoption; release there restores it. */
+	/** An actor seamless travel carries into the next world keeps its adoption; release there restores it. */
 	TEST_METHOD(AnActorThatTravelsKeepsItsAdoption)
 	{
 		FActorTestSpawner Next;

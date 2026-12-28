@@ -153,7 +153,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsAdoptionSpec, "LightCams.Adoption",
 		Controller.Player = nullptr;
 	}
 
-	/** R20: the game turning another camera on (first/third person, a vehicle seat) does not bypass LightCams. */
+	/** The game turning another camera on (first/third person, a vehicle seat) does not bypass LightCams. */
 	TEST_METHOD(ACameraTheGameTurnsOnFollowsTheLightCamsViewInstead)
 	{
 		FActorTestSpawner Spawner;
@@ -212,7 +212,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsAdoptionSpec, "LightCams.Adoption",
 		ASSERT_THAT(IsTrue(Off < 1.0, *FString::Printf(TEXT("the mimic view is %.0f cm off the new pawn's camera"), Off)));
 	}
 
-	/** B1: a pawn another (remote) player controls waits; a local player's possession adopts it, losing it gives it back. */
+	/** A pawn another (remote) player controls waits; a local player's possession adopts it, losing it gives it back. */
 	TEST_METHOD(OnlyALocalPlayersPawnIsAdoptedAndPossessionMovesIt)
 	{
 		FActorTestSpawner Spawner;

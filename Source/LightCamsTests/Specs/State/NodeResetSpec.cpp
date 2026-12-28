@@ -8,7 +8,7 @@
 TEST_CLASS_WITH_FLAGS(FLightCamsNodeResetSpec, "LightCams.State.NodeReset",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 {
-	/** LCR-11: a stateful stage without a Reset of its own still starts over on a reset (a cut, a teleport, a push). */
+	/** A stateful stage without a Reset of its own still starts over on a reset (a cut, a teleport, a push). */
 	TEST_METHOD(AStageWithoutItsOwnResetStartsOver)
 	{
 		ULightCamsModeAsset* Mode = NewObject<ULightCamsModeAsset>();
@@ -23,7 +23,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsNodeResetSpec, "LightCams.State.NodeReset",
 		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(Pose.Location.X, 1.0), *FString::Printf(TEXT("the state survived the reset: X %.0f"), Pose.Location.X)));
 	}
 
-	/** LCR-11: the typed state access refuses another node's state type (in builds with checks). */
+	/** The typed state access refuses another node's state type (in builds with checks). */
 	TEST_METHOD(TypedStateAccessMatchesTheDeclaredType)
 	{
 		FLightCamsTestPlainStateStage Stage;

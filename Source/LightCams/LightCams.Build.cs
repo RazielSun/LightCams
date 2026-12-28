@@ -8,8 +8,7 @@ public class LightCams : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
-		// Stages sit in their own folders; callers include their headers flat.
-		PublicIncludePaths.Add(System.IO.Path.Combine(ModuleDirectory, "Public", "Stages"));
+		// Private stage sources include their shared headers flat.
 		PrivateIncludePaths.Add(System.IO.Path.Combine(ModuleDirectory, "Private", "Stages"));
 
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "GameplayTags" });

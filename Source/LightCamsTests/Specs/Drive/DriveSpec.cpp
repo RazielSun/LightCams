@@ -4,8 +4,7 @@
 #if WITH_AUTOMATION_TESTS
 #include "CQTest.h"
 #include "Components/ActorTestSpawner.h"
-#include "LightCamsStageDrive.h"
-#include "LightCamsStagePivot.h"
+#include "LightCamsStages.h"
 #include "Support/LightCamsTestHelpers.h"
 
 namespace FLightCamsDriveSpecPrivate

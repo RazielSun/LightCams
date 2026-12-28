@@ -4,7 +4,7 @@ before lc_test_win64.ps1. No .sh twin: on Linux the host project's own build scr
 
     powershell -ExecutionPolicy Bypass -File Plugins\LightCams\Tools\lc_build_win64.ps1
     powershell -ExecutionPolicy Bypass -File Plugins\LightCams\Tools\lc_build_win64.ps1 -Target Game -Configuration Shipping
-    powershell -ExecutionPolicy Bypass -File Plugins\LightCams\Tools\lc_build_win64.ps1 -Project D:\Lyra\Lyra.uproject
+    powershell -ExecutionPolicy Bypass -File Plugins\LightCams\Tools\lc_build_win64.ps1 -Project D:\MyGame\MyGame.uproject
 
 The target is <ProjectName>Editor (or <ProjectName> for -Target Game). A project renamed from a template keeps
 the template's target names (Lyra: LyraEditor): when Source\ has no such .Target.cs but exactly one of that kind,

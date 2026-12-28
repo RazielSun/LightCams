@@ -3,7 +3,7 @@
 #include "Misc/AutomationTest.h"
 #if WITH_AUTOMATION_TESTS
 #include "CQTest.h"
-#include "LightCamsStageOrbit.h"
+#include "LightCamsStages.h"
 #include "Support/LightCamsStageFixture.h"
 
 namespace FLightCamsOrbitShoulderStageSpecPrivate

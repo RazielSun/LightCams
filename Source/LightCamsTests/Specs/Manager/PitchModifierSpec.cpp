@@ -7,7 +7,7 @@
 #include "Components/ActorTestSpawner.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
-#include "LightCamsPitchModifier.h"
+#include "LightCamsPlayerCameraManager.h"
 #include "Support/LightCamsTestHelpers.h"
 
 namespace FLightCamsPitchModifierSpecPrivate
@@ -147,7 +147,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsPitchModifierSpec, "LightCams.Manager.PitchModif
 		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(Manager->ViewPitchMax, OriginalMax)));
 	}
 
-	/** LCR-2: while the view target has no LightCams (a vehicle), the game's own limits work and later bound the mode. */
+	/** While the view target has no LightCams (a vehicle), the game's own limits work and later bound the mode. */
 	TEST_METHOD(LimitsTheGameSetsWithoutLightCamsAreKept)
 	{
 		FFixture Fixture;

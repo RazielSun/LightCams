@@ -10,7 +10,7 @@
 #include "Engine/LocalPlayer.h"
 #include "GameFramework/PlayerController.h"
 #include "LightCamsHint.h"
-#include "LightCamsStageLookAt.h"
+#include "LightCamsStages.h"
 #include "Support/LightCamsTestHelpers.h"
 
 namespace FLightCamsHintSpecPrivate
@@ -27,6 +27,11 @@ namespace FLightCamsHintSpecPrivate
 		ULightCamsHintSubsystem& Hints;
 		ULightCamsModeAsset* Default = LightCamsTest::MakeMode(0.0f);
 		ULightCamsModeAsset* Hinted = LightCamsTest::MakeMode(10.0f);
+		/** Placed cameras of the rig: one for the fixture's hint, one for a second, inner hint. */
+		ULightCamsModeAsset* Placed = PlacedMode(TAG_LightCams_Param_AimAlpha);
+		ULightCamsModeAsset* InnerPlaced = PlacedMode(TAG_LightCams_Param_Combat);
+		/** A gameplay request's mode, also the rig's. */
+		ULightCamsModeAsset* Gameplay = LightCamsTest::MakeMode(20.0f);
 
 		FFixture()
 			: Character(Spawner.SpawnActor<ACharacter>())
@@ -37,10 +42,13 @@ namespace FLightCamsHintSpecPrivate
 			Character.AddInstanceComponent(&Component);
 			Component.RegisterComponent();
 			Component.StartPlay();
-			Component.SetRig(LightCamsTest::MakeRig(Default));
+			Hinted->ModeTag = TAG_LightCams_Param_Zoom;
+			ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(Default);
+			Rig->Modes = { Hinted, Placed, InnerPlaced, Gameplay };
+			Component.SetRig(Rig);
 			Hint.SetActorLocation(FVector::ZeroVector);
 			Hint.GetArea()->SetBoxExtent(FVector(200.0));
-			Hint.Mode = Hinted;
+			Hint.ModeTag = TAG_LightCams_Param_Zoom;
 			Hint.Priority = 3;
 			Hint.ExitDelay = 0.25f;
 			Hints.Register(&Hint);
@@ -58,9 +66,10 @@ namespace FLightCamsHintSpecPrivate
 		ULightCamsModeAsset* Requested() { return Component.GetRequestedModeDiagnostic(); }
 
 		/** A camera placed in the level by its anchor (LookAt after the pivot), as a hint's Fixed mode. */
-		ULightCamsModeAsset* PlacedMode()
+		static ULightCamsModeAsset* PlacedMode(FGameplayTag Tag)
 		{
 			ULightCamsModeAsset* Mode = LightCamsTest::MakeMode(10.0f);
+			Mode->ModeTag = Tag;
 			Mode->Stages.Add(TInstancedStruct<FLightCamsStage>::Make<FLightCamsStage_LookAt>());
 			Mode->bSolvers = false;
 			return Mode;
@@ -137,7 +146,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsHintSpec, "LightCams.Hint",
 	TEST_METHOD(ParamsBlendByDepthFromTheOutsideValueAndLeaveNothingBehind)
 	{
 		FFixture Fixture;
-		Fixture.Hint.Mode = nullptr;
+		Fixture.Hint.ModeTag = FGameplayTag();
 		Fixture.Hint.ExitDelay = 0.0f;
 		Fixture.Hint.BlendDistance = 100.0f;
 		FLightCamsHintParam& Zoom = Fixture.Hint.Params.AddDefaulted_GetRef();
@@ -160,7 +169,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsHintSpec, "LightCams.Hint",
 	TEST_METHOD(ParamsMixFromGameplaysValueAndGiveItBack)
 	{
 		FFixture Fixture;
-		Fixture.Hint.Mode = nullptr;
+		Fixture.Hint.ModeTag = FGameplayTag();
 		Fixture.Hint.ExitDelay = 0.0f;
 		Fixture.Hint.BlendDistance = 100.0f;
 		FLightCamsHintParam& Zoom = Fixture.Hint.Params.AddDefaulted_GetRef();
@@ -180,15 +189,38 @@ TEST_CLASS_WITH_FLAGS(FLightCamsHintSpec, "LightCams.Hint",
 		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(Fixture.Param(TAG_LightCams_Param_Zoom), 3.0f, 0.01f)));
 	}
 
+	TEST_METHOD(ABlockParamHoldsTheHintOffAndLetsAnAppliedOneGo)
+	{
+		FFixture Fixture;
+		const FGameplayTag Block = TAG_LightCams_Param_Zoom;
+		Fixture.Hint.BlockParam = Block;
+		Fixture.Component.SetParam(Block, 1.0f);
+		Fixture.MoveTo(FVector::ZeroVector);
+		Fixture.Update();
+		ASSERT_THAT(IsTrue(Fixture.Requested() == nullptr));
+		Fixture.Component.SetParam(Block, 0.0f);
+		Fixture.Update();
+		ASSERT_THAT(IsTrue(Fixture.Requested() == Fixture.Hinted));
+		// Blocked while inside: lets go after the exit delay, as if the target had walked out.
+		Fixture.Component.SetParam(Block, 1.0f);
+		Fixture.Update();
+		Fixture.Update();
+		ASSERT_THAT(IsTrue(Fixture.Requested() == Fixture.Hinted));
+		Fixture.Update();
+		ASSERT_THAT(IsTrue(Fixture.Requested() == nullptr));
+		Fixture.Component.ClearParam(Block);
+		Fixture.Update();
+		ASSERT_THAT(IsTrue(Fixture.Requested() == Fixture.Hinted));
+	}
+
 	TEST_METHOD(UnregisteringLetsGoAndTheGameplayRequestAboveWins)
 	{
 		FFixture Fixture;
 		Fixture.MoveTo(FVector::ZeroVector);
 		Fixture.Update();
-		ULightCamsModeAsset* Gameplay = LightCamsTest::MakeMode(20.0f);
 		UObject* Requester = NewObject<ULightCamsTestObject>(&Fixture.Character);
-		Fixture.Component.RequestMode(Requester, Gameplay, 10);
-		ASSERT_THAT(IsTrue(Fixture.Requested() == Gameplay));
+		Fixture.Component.RequestMode(Requester, Fixture.Gameplay, 10);
+		ASSERT_THAT(IsTrue(Fixture.Requested() == Fixture.Gameplay));
 		Fixture.Component.ClearRequest(Requester);
 		ASSERT_THAT(IsTrue(Fixture.Requested() == Fixture.Hinted));
 		Fixture.Hints.Unregister(&Fixture.Hint);
@@ -199,7 +231,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsHintSpec, "LightCams.Hint",
 	TEST_METHOD(AnAnchoringHintLendsItsCameraPointWhileItsModeIsLive)
 	{
 		FFixture Fixture;
-		Fixture.Hint.Mode = Fixture.PlacedMode();
+		Fixture.Hint.ModeTag = TAG_LightCams_Param_AimAlpha;
 		Fixture.Hint.bAnchorCamera = true;
 		Fixture.Hint.ExitDelay = 0.0f;
 		Fixture.MoveTo(FVector::ZeroVector);
@@ -212,10 +244,22 @@ TEST_CLASS_WITH_FLAGS(FLightCamsHintSpec, "LightCams.Hint",
 		ASSERT_THAT(IsNull(Fixture.Component.GetAnchor()));
 	}
 
+	TEST_METHOD(AHintWhoseTagTheRigLacksRequestsNothing)
+	{
+		FFixture Fixture;
+		Fixture.Hint.ModeTag = TAG_LightCams_Param_ShakeScale;
+		Fixture.Hint.ExitDelay = 0.0f;
+		Fixture.MoveTo(FVector::ZeroVector);
+		Fixture.Update();
+		ASSERT_THAT(IsTrue(Fixture.Requested() == nullptr));
+		Fixture.View();
+		ASSERT_THAT(IsTrue(Fixture.Component.GetTopMode() == Fixture.Default));
+	}
+
 	TEST_METHOD(AHintWithoutAModeLendsItsPointToTheComponent)
 	{
 		FFixture Fixture;
-		Fixture.Hint.Mode = nullptr;
+		Fixture.Hint.ModeTag = FGameplayTag();
 		Fixture.Hint.bAnchorCamera = true;
 		Fixture.Hint.ExitDelay = 0.0f;
 		Fixture.MoveTo(FVector::ZeroVector);
@@ -226,12 +270,12 @@ TEST_CLASS_WITH_FLAGS(FLightCamsHintSpec, "LightCams.Hint",
 		ASSERT_THAT(IsNull(Fixture.Component.GetAnchor()));
 	}
 
-	/** LCR-1: leaving the hint, the placed camera blends out from its camera point, not from the character's head. */
+	/** Leaving the hint, the placed camera blends out from its camera point, not from the character's head. */
 	TEST_METHOD(LeavingBlendsOutFromTheCameraPoint)
 	{
 		FFixture Fixture;
 		Fixture.Default->BlendIn = 1.0f;
-		Fixture.Hint.Mode = Fixture.PlacedMode();
+		Fixture.Hint.ModeTag = TAG_LightCams_Param_AimAlpha;
 		Fixture.Hint.bAnchorCamera = true;
 		Fixture.Hint.ExitDelay = 0.0f;
 		const FVector Point = Fixture.Hint.GetCameraPoint()->GetComponentLocation();
@@ -245,12 +289,12 @@ TEST_CLASS_WITH_FLAGS(FLightCamsHintSpec, "LightCams.Hint",
 			*FString::Printf(TEXT("a quarter into the blend out the view is at %s"), *Blended.ToString())));
 	}
 
-	/** LCR-1: MinActiveTime keeps the placed camera where the hint put it after the target left. */
+	/** MinActiveTime keeps the placed camera where the hint put it after the target left. */
 	TEST_METHOD(AHeldPlacedModeStaysAtTheCameraPoint)
 	{
 		FFixture Fixture;
-		Fixture.Hint.Mode = Fixture.PlacedMode();
-		Fixture.Hint.Mode->MinActiveTime = 1.0f;
+		Fixture.Hint.ModeTag = TAG_LightCams_Param_AimAlpha;
+		Fixture.Placed->MinActiveTime = 1.0f;
 		Fixture.Hint.bAnchorCamera = true;
 		Fixture.Hint.ExitDelay = 0.0f;
 		const FVector Point = Fixture.Hint.GetCameraPoint()->GetComponentLocation();
@@ -261,24 +305,24 @@ TEST_CLASS_WITH_FLAGS(FLightCamsHintSpec, "LightCams.Hint",
 		Fixture.Update();
 		ASSERT_THAT(IsTrue(Fixture.Requested() == nullptr));
 		ASSERT_THAT(IsTrue(Fixture.View().Equals(Point, 0.01)));
-		ASSERT_THAT(IsTrue(Fixture.Component.GetTopMode() == Fixture.Hint.Mode));
+		ASSERT_THAT(IsTrue(Fixture.Component.GetTopMode() == Fixture.Placed));
 		// The hold runs out: the default mode takes over.
 		Fixture.View(1.0f);
 		ASSERT_THAT(IsTrue(Fixture.View().Equals(FVector::ZeroVector, 0.01)));
 	}
 
-	/** LCR-1: leaving the inner of two anchoring hints leaves the outer one's camera at its own point. */
+	/** Leaving the inner of two anchoring hints leaves the outer one's camera at its own point. */
 	TEST_METHOD(OverlappingAnchoringHintsKeepTheirOwnPoints)
 	{
 		FFixture Fixture;
-		Fixture.Hint.Mode = Fixture.PlacedMode();
+		Fixture.Hint.ModeTag = TAG_LightCams_Param_AimAlpha;
 		Fixture.Hint.bAnchorCamera = true;
 		Fixture.Hint.ExitDelay = 0.0f;
 		ALightCamsHint& Inner = Fixture.Spawner.SpawnActor<ALightCamsHint>();
 		Inner.SetActorLocation(FVector::ZeroVector);
 		Inner.GetArea()->SetBoxExtent(FVector(50.0));
 		Inner.GetCameraPoint()->SetRelativeLocation(FVector(300.0, 0.0, 250.0));
-		Inner.Mode = Fixture.PlacedMode();
+		Inner.ModeTag = TAG_LightCams_Param_Combat;
 		Inner.Priority = Fixture.Hint.Priority + 1;
 		Inner.bAnchorCamera = true;
 		Inner.ExitDelay = 0.0f;

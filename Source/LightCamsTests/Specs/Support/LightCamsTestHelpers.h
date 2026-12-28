@@ -26,10 +26,12 @@ namespace LightCamsTest
 		return Mode;
 	}
 
-	inline ULightCamsRigAsset* MakeRig(ULightCamsModeAsset* DefaultMode)
+	/** A rig of DefaultMode; Listed are the other modes it runs (a camera runs only its rig's modes). */
+	inline ULightCamsRigAsset* MakeRig(ULightCamsModeAsset* DefaultMode, TArray<ULightCamsModeAsset*> Listed = {})
 	{
 		ULightCamsRigAsset* Rig = NewObject<ULightCamsRigAsset>();
 		Rig->DefaultMode = DefaultMode;
+		for (ULightCamsModeAsset* Mode : Listed) { Rig->Modes.AddUnique(Mode); }
 		return Rig;
 	}
 

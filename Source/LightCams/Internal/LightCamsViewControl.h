@@ -3,7 +3,7 @@
 #pragma once
 
 #include "LightCamsRuntime.h"
-#include "LightCamsTarget.h"
+#include "LightCamsTypes.h"
 
 class AActor;
 
@@ -56,6 +56,7 @@ private:
 	FLightCamsLookInput Look;
 	/** Seconds the recentering has waited: restarted by look input, by attention and while the mode does not recenter. */
 	float RecenterWait = 0.0f;
+	bool bPlayerLooked = false;
 	uint64 LastFrame = 0;
 	/** Which of the target's objects describe it, for recentering. */
 	FLightCamsTargetLookup TargetLookup;

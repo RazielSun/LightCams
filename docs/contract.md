@@ -5,6 +5,7 @@ Authoritative, game-neutral description of LightCams behavior. Implement from th
 ## Resolver
 
 - Reject invalid requester or mode without altering an existing row.
+- A camera runs only its rig's modes (`ULightCamsRigAsset::HasMode`: the default, `Modes` and the modes of transition rows). `RequestMode` with another mode clears that requester's request and warns once; `RequestModeByTag` asks the rig for its mode of exactly that tag (`FindMode`) and clears the request when there is none.
 - One requester owns at most one row; repeat requests replace it and receive a new monotonically increasing serial.
 - Highest priority wins; newest serial breaks ties.
 - Prune invalid weak requesters on request mutation and resolution.
@@ -75,7 +76,7 @@ ViewKick, FovPunch and Trauma modify only final presentation. They never modify 
 
 World trauma: `ULightCamsComponent::AddTraumaAt(World, Location, Amount, Inner, Outer)` adds `Amount` times a falloff (1 within `Inner` of the camera's target, linear to 0 at `Outer`) to every active component in the world and returns how many it reached.
 
-Camera events: `SendEvent(FLightCamsEvent)` hands the event to every solver and additive of the rig (`HandleEvent`); it is false when none takes it, the event has no type, a non-finite field, or the rig is suspended. `AddViewKick`, `AddFovPunch` and `AddTrauma` send `LightCams.Event.ViewKick` (Rotation), `FovPunch` (Amount, degrees) and `Trauma` (Amount); the shipped additives take only their own type. A project additive takes its own types the same way.
+Camera events: `ULightCamsComponent::SendCameraEvent(FLightCamsEvent)` hands the event to every solver and additive of the rig (`HandleEvent`); it is false when none takes it, the event has no type, a non-finite field, or the rig is suspended. `AddViewKick`, `AddFovPunch` and `AddTrauma` send `LightCams.Event.ViewKick` (Rotation), `FovPunch` (Amount, degrees) and `Trauma` (Amount); the shipped additives take only their own type. A project additive takes its own types the same way.
 
 Trauma: `AddTrauma(Amount)` adds to a trauma value clamped to 0..1 on the next positive step; trauma falls by `DecayPerSecond`. The shake is smooth noise per axis, `MaxAngles` and `MaxOffset` (view space) at full trauma, scaled by `trauma^Exponent` and by the `ScaleParam` parameter (default `LightCams.Param.ShakeScale`, unset reads 1, clamped 0..10). At zero trauma the noise clock restarts, so the same hit plays the same shake.
 
@@ -129,13 +130,16 @@ All of it is `FLightCamsViewControl`, one per component, behind `ULightCamsCompo
 
 Attention runs on the same path and before `Recenter`: `LookAtPoint`/`LookAtActor` (for `Duration` seconds, or until the view faces the goal once) and `TurnTo` (until reached) turn control rotation toward the goal at their speed, pitch within the effective limits, with no idle wait. Any look input ends attention at once.
 
+A mode with `bBlockLook` on top drops the player's look delta after recording it: the look input stays known to stages and solvers, control rotation does not turn by it. Attention and recentering still add their own turn. Any other mode on top (aiming pushed above a level camera) passes look through again at once.
+
 ## Collision contract
 
 - Collision runs once after pose blending, with the share of the picture the modes that want solvers own (`FLightCamsContext::SolverWeight`). Below a full share (a blend with a mode placed in the level, `bSolvers` off) steering and the soft distance mix in by the share and the hard main ray of the mixed pose applies whole: the camera never enters a wall during the blend. At a zero share nothing is swept; the solver state restarts when a mode that wants solvers comes back. A solver that does not apply the share itself (`AppliesSolverWeight` false) has its output mixed with its input by the runtime.
-- `bPawnsBlock` (off by default) lets pawn bodies that block the camera channel (vehicles, ragdolls) stop the camera; character capsules never do. The world sweeper goes again without a pass-through blocker (a few times at most), remembers such pawns for a second so the next frames need one query, and when the retries run out with one still in the way the ray counts as blocked there, never as free.
-- Safe location is recomputed from the target primitive/capsule and blended view line using the accepted closest-point/capsule-axis rule. Missing target/root collision skips solving and logs once.
+- `bPawnsBlock` (off by default) lets pawn bodies that block the camera channel (vehicles, ragdolls) stop the camera; character capsules never do. The world sweeper goes again without a pass-through blocker (a few times at most), remembers such pawns for 60 sweeper frames (about a second) so the next frames need one query, and when the retries run out with one still in the way the ray counts as blocked there, never as free.
+- Safe location is recomputed from the target primitive/capsule and blended view line using the accepted closest-point/capsule-axis rule. On a capsule the main ray's sphere starts wholly inside it (at most radius minus the main ray's radius and push-out from the axis), so a character against a wall never starts the ray inside the wall. Missing target/root collision skips solving and logs once.
 - Main ray is always enabled. Validation rejects collision config without it.
 - Every due ray makes one `SweepMultiByChannel` call on `ECC_Camera`.
+- `ULightCamsComponent::SetCollisionIgnoredActors` gives the camera's sweeper actors to go through until the next call (an empty list clears): geometry the target passes through on purpose, such as a climb's obstacle, whose inside would otherwise hold the pivot and pull the camera into the target.
 - The `IgnoreCameraCollision` actors are known to `ULightCamsCollisionCache`: the world is scanned once per world on first use (or after `Invalidate`); afterwards the list learns a tagged actor from the sweep that runs into it and drops actors that are gone or untagged once per frame. No frame pays for a scan of every actor. Geometry that never blocks the camera is cheaper with an `ECC_Camera: Ignore` response than with the tag.
 - Filter the view target, every `APawn`, and actors tagged `IgnoreCameraCollision`; choose nearest remaining blocking hit. Ignored hits cannot hide geometry behind them: a pawn whose blocking body is no capsule (ragdoll, vehicle) or a tagged actor that ended the multi-sweep makes the query go again without it, at most four queries per ray, each one counted.
 - Front-side `CameraBlockingVolume` handling is covered by a dedicated test; a host export must either keep it or fail rather than silently omit it.
@@ -148,6 +152,20 @@ Attention runs on the same path and before `Recenter`: `LookAtPoint`/`LookAtActo
 - Modes with `bSolvers` off (a level-placed camera) take their share of the blend back unsolved: the final pose is the solved pose blended from the unsolved one by the summed live contribution of modes that keep solvers, so switching it never pops.
 
 The structural count is one main scene query per collision-enabled frame plus one query for each due probe, plus the unsteered main ray while steering is turned. A multi-hit query still counts as one query.
+
+### Arm model (`Model = Arm`)
+
+- State is how far the arm is pulled in from its authored length, in centimetres, and its rate; a mode's own arm change is no motion. `BlockedPct` reports the shown share for diagnostics.
+- Start: the pivot. When a cast sphere at the pivot pokes out of the body, a first leg casts from the pivot's height clamped onto the body's axis (shortened by the radius, so a sphere there is inside a capsule) out to the pivot, and the arm starts where it stopped. The arm then runs from the start to the unsolved camera.
+- Every cast backs off by `PushOutDistance` from what it hit, so a cast from there along a wall does not start touching it.
+- Hard limit: the arm's cast. The arm clamps to it on the same frame, which restarts `ReleaseHold`.
+- Anticipation: `FanCount` feelers stand `FanAngle` off the arm, evenly round it; one is traced per frame in turn and keeps its free share. A blocked feeler would block the arm at its hit distance once the arm has swept onto it; the arm's point at that distance closes the gap at its sideways speed toward the feeler. The sooner within `FeelerHorizon`, the more of that shortening applies. A still arm, or one moving along a wall, ignores the feelers.
+- Motion: an exact critically damped spring moves the pull in (`HalfLifeIn`) and out (`HalfLifeOut`, only after the hold); a half-life is the time a step from rest takes to cover half its way. Both are divided by `LightCams.Param.CollisionStiffness`.
+- `CastRadius` zero takes the near plane's half diagonal at the pose's field of view (16:9).
+- No front-side `CameraBlockingVolume` rule: a one-sided wall is a camera-channel response.
+- Steering works as above, reading the hard cast as probe zero and the feelers as the other probes.
+- Below a full solver share, the zero-time read and the warnings behave as for `Share`; a zero-time read queries nothing, so its arm starts at the pivot.
+- Query count: the arm's cast and one feeler per frame, plus the first leg while the pivot pokes out, plus the unsteered cast (and its first leg) while steering is turned.
 
 ## Parameters
 
@@ -167,7 +185,7 @@ The base and the result each store at most 16 tagged floats inline. A new sevent
 
 ## Frame order and lifecycle
 
-Each camera evaluation resolves and prunes requests, pushes a changed winner, evaluates the live stack bottom-up, blends it, then runs rig solvers once. The collision solver is therefore post-blend. The resulting pose becomes `BasePose`; additives then produce the final camera pose. The component writes its transform and `FMinimalViewInfo` but never control rotation; only an opted-in mode Recenter turns it, through the camera manager (see Recentering).
+Each camera evaluation resolves and prunes requests, pushes a changed winner, evaluates the live stack bottom-up, blends it, then runs rig solvers once. The collision solver is therefore post-blend. The resulting pose becomes `BasePose`; additives then produce the final camera pose. The component writes its transform and `FMinimalViewInfo` but never control rotation; only an opted-in mode Recenter or attention turns it, and `bBlockLook` drops the player's delta, through the camera manager (see Recentering).
 
 `OnRegister` registers the component with its world's `ULightCamsWorldSubsystem` (`OnUnregister` takes it out); world trauma, the pitch modifier's last-owner check and the console commands find the world's components there. `OnRegister` also creates the component-owned fallback and installs its rig when no valid configured rig exists. `SetRig` clears mode and rig arenas, live stack and base pose, preserves requester rows and parameters, and rebuilds state before the next winner is evaluated. `EndPlay` destroys runtime state once and drops requests, parameters and the world sweeper.
 
@@ -217,14 +235,14 @@ without host code, and is the one seam host pawns use too.
   camera manager computed the view itself sets the ratio it used after `Adopt`.
   Every other active camera on the actor is deactivated and becomes a view follower; a spring arm it hangs on stops
   ticking (tracing) meanwhile. Adopting again changes nothing but the rig.
-- Only local players get cameras (decision B1): a pawn is adopted while a local player's controller (a local controller with a `ULocalPlayer`, on every engine version) possesses it, and
+- Only local players get cameras: a pawn is adopted while a local player's controller (a local controller with a `ULocalPlayer`, on every engine version) possesses it, and
   in single player also while nobody does yet (BeginPlay before possession). A pawn a remote player or an AI controls,
   or a networked pawn with no controller (a simulated proxy, a client's pawn before its controller replicates), is
   remembered and adopted when a local player possesses it (the game instance's controller-changed event, else the next
   tick); a remote player or an AI taking it over gives the cameras back. An adopted pawn that loses its controller
   keeps the camera. On a dedicated server `Adopt` adopts and remembers nothing and returns null; it also returns null
   while a pawn waits (`IsWaiting`). `IsAdopted` and `NumAdopted` count what is adopted now.
-- The adopted actor's cameras are watched (decision B4): a camera the game turns on meanwhile (`SetActive`: first or
+- The adopted actor's cameras are watched: a camera the game turns on meanwhile (`SetActive`: first or
   third person, a seat) is switched off again and follows the view; a mimic rig copies it instead of the old camera;
   it is logged once. `Release` turns on the camera the game turned on last instead of the original.
 - A mimic starts from the view a local player saw only when the manager had this actor as its view target at the
@@ -254,12 +272,13 @@ target, else on the pawn).
 
 - Depth is the distance from the target's location to the nearest box face, positive inside. A hint applies once the
   target has been inside for `EnterDelay`, and lets go once it has been outside for `ExitDelay`.
-- While it applies, the hint requests its `Mode` at `Priority` with itself as the requester, and overrides each of its
+- While it applies, the hint requests its camera rig's mode of `ModeTag` (`RequestModeByTag`) at `Priority` with itself as the requester (a rig without such a mode gets no request), and overrides each of its
   `Params` with itself as the source: `Value` at weight `clamp(Depth / BlendDistance)` (1 anywhere inside when
   `BlendDistance` is zero), at `Priority`, over gameplay's value or else `OutsideValue`. Letting go clears the request
   and the overrides; gameplay's own values were never touched.
 - A camera no local player views any more, an unregistered hint and subsystem shutdown let go at once.
-- Optional: `Attention` (an actor) starts `LookAtActor` on the camera when the hint applies; `bAnchorCamera` makes the hint's `CameraPoint` the anchor of its mode request (for `LookAt` modes): the mode keeps it while it blends out or is held after the hint let go, and overlapping hints keep their own points. A hint without a mode lends the point to the component (`SetAnchor`) while it applies.
+- Optional: `Attention` (an actor) starts `LookAtActor` on the camera when the hint applies; `bAnchorCamera` makes the hint's `CameraPoint` the anchor of its mode request (for `LookAt` modes): the mode keeps it while it blends out or is held after the hint let go, and overlapping hints keep their own points. A hint without a `ModeTag` lends the point to the component (`SetAnchor`) while it applies.
+- Optional: `BlockParam` (a parameter tag) above 0.5 on the camera holds the hint off: the target counts as outside, so an applied hint lets go after `ExitDelay` and a held-off one does not apply.
 - Overlapping hints request independently and the resolver decides; two hints overriding one parameter apply in
   priority order, the earlier applied one first at equal priority. Mode flicker is handled by the mode's
   `MinActiveTime`, border noise by the delays.
@@ -280,7 +299,7 @@ view kicks never move aim. `AddViewFollower` refuses the component itself and it
 - `lightcams.DrawProbes 0|1` (non-Shipping) draws every camera sweep: green when free, red up to the blocking hit.
 - `lightcams.LogCollision 0|1` (non-Shipping) logs one `LogLightCams` line per frame from every collision solver: target, unsteered view, look input, steering angles and sides, give-up, the unsteered ray, the shown hard and soft free shares, `BlockedPct` and its velocity, distance over arm length, unsteered free time and each probe's free share with the actor it hit.
 - `lightcams.Dump` logs only `ULightCamsComponent` instances in the command world, with the same lines.
-- `lightcams.Force <loaded object name or path>` requires exactly one loaded mode match and requests it at `MAX_int32` with the component as requester; no argument clears that request. Force and screen debug are compiled out of Shipping.
+- `lightcams.Force <loaded object name or path>` requires exactly one loaded mode match and requests it at `MAX_int32` with the component as requester (dropped with a warning when it is not one of that component's rig modes); no argument clears that request. Force and screen debug are compiled out of Shipping.
 - `lightcams.Adopt [rig object path or unique loaded name]` calls `AdoptPlayers` in the command world; `lightcams.Release` calls `ReleaseAll`. Both are compiled out of Shipping.
 - `lightcams.Param <registered tag> <number>` forces the parameter on every component in the command world with an override at `MAX_int32` whose source is the component (over gameplay and hints); `lightcams.Param <tag>` takes it away. `lightcams.ViewKick <pitch> [yaw]`, `lightcams.FovPunch <degrees>`, `lightcams.Trauma <amount>` and `lightcams.TraumaAt <x> <y> <z> <amount> <inner> <outer>` call `AddViewKick`, `AddFovPunch` and `AddTrauma` on every component in the command world. Non-Shipping only. They make the host-driven inputs reachable from a console or an editor automation bridge.
 - `lightcams.Event <registered tag> [amount] [pitch yaw roll]` sends a `FLightCamsEvent` to every component in the command world (`SendCameraEvent`).
@@ -289,4 +308,4 @@ view kicks never move aim. `AddViewFollower` refuses the component itself and it
 
 Run `Tools/lc_test.sh LightCams.Perf`, then `Tools/lc_perf_compare.sh --update` to deliberately refresh the current host's baseline. `--strict` fails only a judged result more than 20% worse or an absolute ceiling violation. Capacity and arena growth ceilings are structural and remain zero; timings are recorded but CQTest never fails directly on timing. Baselines are host/config-specific by design; a missing current-host baseline exits 2. Manual Unreal Insights capture is not yet captured.
 
-Baselines live in `Fixtures/perf/baseline-<hostname>.json`. The committed one, `baseline-rzsmf-mini-ubnt.json` (Development build): Evaluate 6.6419 cycles/frame, Churn 11.567 cycles/frame, Fleet 2.886 (8) / 2.556125 (64) cycles per runtime-frame.
+Baselines live in `Fixtures/perf/baseline-<hostname>.json`, one per machine. The committed reference, `Fixtures/perf/reference-linux.json` (Linux, Development build; compare with `--baseline Fixtures/perf/reference-linux.json`): Evaluate 6.6419 cycles/frame, Churn 11.567 cycles/frame, Fleet 2.886 (8) / 2.556125 (64) cycles per runtime-frame.

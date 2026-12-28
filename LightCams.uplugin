@@ -1,12 +1,14 @@
 {
 	"FileVersion": 3,
-	"Version": 6,
-	"VersionName": "0.6.0",
+	"Version": 7,
+	"VersionName": "0.7.0",
 	"FriendlyName": "LightCams",
 	"Description": "Light data-driven camera: Data Asset modes made of C++ stages, a plain-C++ runtime and one post-blend collision solve.",
 	"Category": "Camera",
 	"CreatedBy": "Aleksandr Kardakov",
 	"CreatedByURL": "https://github.com/RazielSun",
+	"DocsURL": "https://github.com/RazielSun/LightCams#readme",
+	"SupportURL": "https://github.com/RazielSun/LightCams/issues",
 	"CanContainContent": false,
 	"IsBetaVersion": true,
 	"Modules": [
@@ -17,14 +19,15 @@
 		},
 		{
 			"Name": "LightCamsTests",
-			"Type": "DeveloperTool",
+			"Type": "Editor",
 			"LoadingPhase": "Default"
 		}
 	],
 	"Plugins": [
 		{
 			"Name": "CQTest",
-			"Enabled": true
+			"Enabled": true,
+			"TargetAllowList": [ "Editor" ]
 		}
 	]
 }

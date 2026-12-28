@@ -4,7 +4,7 @@
 #if WITH_AUTOMATION_TESTS
 #include "CQTest.h"
 #include "LightCamsLog.h"
-#include "LightCamsSolverCollision.h"
+#include "LightCamsStages.h"
 #include "Support/LightCamsStageFixture.h"
 #include "Support/LightCamsTestHelpers.h"
 

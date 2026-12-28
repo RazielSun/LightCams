@@ -6,7 +6,7 @@
 #include "Components/ActorTestSpawner.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
-#include "LightCamsPresets.h"
+#include "LightCamsBuild.h"
 #include "Support/LightCamsTestHelpers.h"
 
 namespace FLightCamsComponentSpecPrivate
@@ -73,7 +73,8 @@ TEST_CLASS_WITH_FLAGS(FLightCamsComponentSpec, "LightCams.Component",
 		ULightCamsModeAsset* A = LightCamsTest::MakeMode(10.0f);
 		ULightCamsModeAsset* B = LightCamsTest::MakeMode(20.0f);
 		ULightCamsRigAsset* RigA = LightCamsTest::MakeRig(A);
-		ULightCamsRigAsset* RigB = LightCamsTest::MakeRig(B);
+		// RigB runs A too, so A's request, kept across the rig change, can win again.
+		ULightCamsRigAsset* RigB = LightCamsTest::MakeRig(B, { A });
 		Fixture.Component.SetRig(RigA);
 		UObject* Requester = NewObject<ULightCamsTestObject>(&Fixture.Pawn);
 		Fixture.Component.RequestMode(Requester, A, 1);
@@ -144,7 +145,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsComponentSpec, "LightCams.Component",
 		ULightCamsModeAsset* Aim = LightCamsTest::MakeMode(10.0f, 1.0f);
 		Aim->ModeTag = TAG_LightCams_Param_AimAlpha;
 		Aim->MarkModified();
-		Fixture.Component.SetRig(LightCamsTest::MakeRig(Base));
+		Fixture.Component.SetRig(LightCamsTest::MakeRig(Base, { Aim }));
 		Fixture.Evaluate(0.1f);
 		ASSERT_THAT(IsTrue(FMath::IsNearlyZero(Fixture.Component.GetModeWeight(TAG_LightCams_Param_AimAlpha))));
 		Fixture.Component.RequestMode(NewObject<ULightCamsTestObject>(&Fixture.Pawn), Aim, 1);
@@ -154,10 +155,59 @@ TEST_CLASS_WITH_FLAGS(FLightCamsComponentSpec, "LightCams.Component",
 		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(Fixture.Component.GetModeWeight(TAG_LightCams_Param_Shoulder), 0.6f, 0.001f)));
 	}
 
+	TEST_METHOD(RequestModeByTagPicksTheRigsModeAndAnUnknownTagClearsTheRequest)
+	{
+		FFixture Fixture;
+		ULightCamsModeAsset* Base = LightCamsTest::MakeMode(0.0f);
+		ULightCamsModeAsset* Aim = LightCamsTest::MakeMode(10.0f);
+		Aim->ModeTag = TAG_LightCams_Param_AimAlpha;
+		Aim->MarkModified();
+		ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(Base);
+		Rig->Modes.Add(Aim);
+		Rig->MarkModified();
+		Fixture.Component.SetRig(Rig);
+		UObject* Requester = NewObject<ULightCamsTestObject>(&Fixture.Pawn);
+
+		ASSERT_THAT(IsTrue(Rig->FindMode(TAG_LightCams_Param_Shoulder) == Base));
+		ASSERT_THAT(IsTrue(Fixture.Component.RequestModeByTag(Requester, TAG_LightCams_Param_AimAlpha, 1)));
+		Fixture.Evaluate();
+		ASSERT_THAT(IsTrue(Fixture.Component.GetTopMode() == Aim));
+
+		ASSERT_THAT(IsFalse(Fixture.Component.RequestModeByTag(Requester, TAG_LightCams_Param_Zoom, 1)));
+		Fixture.Evaluate();
+		ASSERT_THAT(IsTrue(Fixture.Component.GetTopMode() == Base));
+		ASSERT_THAT(IsFalse(Fixture.Component.RequestModeByTag(Requester, FGameplayTag(), 1)));
+	}
+
+	TEST_METHOD(ARigRefusesAnInvalidListedModeAndTwoModesWithOneTag)
+	{
+		ULightCamsModeAsset* Base = LightCamsTest::MakeMode(0.0f);
+		ULightCamsModeAsset* Listed = LightCamsTest::MakeMode(10.0f);
+		ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(Base);
+		Rig->Modes.Add(Listed);
+		Rig->MarkModified();
+		ASSERT_THAT(IsTrue(Rig->ValidateRuntime().bValid));
+		ASSERT_THAT(IsFalse(Rig->ValidateAuthoring().bValid));
+
+		Rig->Modes.Add(nullptr);
+		Rig->MarkModified();
+		ASSERT_THAT(IsTrue(Rig->ValidateRuntime().bValid));
+		Listed->ModeTag = TAG_LightCams_Param_Zoom;
+		Listed->MarkModified();
+		ASSERT_THAT(IsFalse(Rig->ValidateAuthoring().bValid));
+		Rig->Modes.Pop();
+		Rig->MarkModified();
+
+		Listed->ModeTag = TAG_LightCams_Param_Zoom;
+		Listed->MarkModified();
+		ASSERT_THAT(IsTrue(Rig->ValidateAuthoring().bValid));
+	}
+
 	TEST_METHOD(SnapshotListsRequestsInWinningOrder)
 	{
 		FFixture Fixture;
 		ULightCamsModeAsset* Mode = LightCamsTest::MakeMode(10.0f);
+		Fixture.Component.SetRig(LightCamsTest::MakeRig(LightCamsTest::MakeMode(0.0f), { Mode }));
 		UObject* Low = NewObject<ULightCamsTestObject>(&Fixture.Pawn, TEXT("Low"));
 		UObject* High = NewObject<ULightCamsTestObject>(&Fixture.Pawn, TEXT("High"));
 		UObject* Newer = NewObject<ULightCamsTestObject>(&Fixture.Pawn, TEXT("Newer"));

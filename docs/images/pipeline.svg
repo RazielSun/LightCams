@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="660" viewBox="0 0 1280 660" font-family="DejaVu Sans, Verdana, Arial, sans-serif">
+  <title>LightCams: one camera frame</title>
+  <desc>Inputs feed the resolver, which pushes the winning mode onto a blend stack; each live mode runs its own chain of C++ stages; the poses blend, collision runs once on the blend, the result is the base pose gameplay aims from, and additives (kick, FOV punch, shake) make the picture only.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#9aa4b2"/>
+    </marker>
+    <style>
+      .box{fill:#1b2330;stroke:#3a4658;stroke-width:1.5}
+      .key{fill:#16324a;stroke:#4a9fe0;stroke-width:2}
+      .pic{fill:#33251a;stroke:#e0974a;stroke-width:2}
+      .h{fill:#f2f5f8;font-size:17px;font-weight:bold}
+      .t{fill:#c3cbd6;font-size:13px}
+      .s{fill:#8d98a8;font-size:12px}
+      .m{font-family:DejaVu Sans Mono, Menlo, Consolas, monospace;font-size:12px;fill:#d8e2ee}
+      .chip{fill:#26303f;stroke:#4b586c;stroke-width:1}
+      .ln{stroke:#9aa4b2;stroke-width:2;fill:none}
+      .dash{stroke:#4a9fe0;stroke-width:2;fill:none;stroke-dasharray:6 5}
+    </style>
+  </defs>
+  <rect width="1280" height="660" rx="14" fill="#0f141b"/>
+  <text x="30" y="40" class="h" style="font-size:21px">LightCams: one camera frame</text>
+  <text x="1250" y="40" class="s" text-anchor="end">plain C++ over value types: every box below is driven by headless specs</text>
+
+  <!-- Row 1: inputs -->
+  <text x="30" y="84" class="s">INPUTS</text>
+  <rect x="30" y="94" width="210" height="50" rx="8" class="box"/>
+  <text x="44" y="115" class="t">Gameplay requests</text><text x="44" y="133" class="m">RequestModeByTag</text>
+  <rect x="30" y="154" width="210" height="50" rx="8" class="box"/>
+  <text x="44" y="175" class="t">Level hints</text><text x="44" y="193" class="m">ALightCamsHint</text>
+  <rect x="30" y="214" width="210" height="50" rx="8" class="box"/>
+  <text x="44" y="235" class="t">Parameters</text><text x="44" y="253" class="m">SetParam, overrides</text>
+  <rect x="30" y="274" width="210" height="50" rx="8" class="box"/>
+  <text x="44" y="295" class="t">Target description</text><text x="44" y="313" class="s">character, vehicle, provider</text>
+  <path d="M240,119 H262 V179" class="ln"/><path d="M240,179 H262 V209" class="ln"/>
+  <path d="M262,209 H284" class="ln" marker-end="url(#a)"/>
+  <path d="M240,239 H262 V299" class="dash"/><path d="M240,299 H762" class="dash" marker-end="url(#a)"/>
+  <text x="512" y="290" class="s">read by stages and solvers</text>
+
+  <!-- resolver -->
+  <rect x="288" y="150" width="200" height="118" rx="8" class="box"/>
+  <text x="302" y="176" class="h">Resolver</text>
+  <text x="302" y="200" class="t">highest priority wins,</text>
+  <text x="302" y="218" class="t">newest breaks a tie;</text>
+  <text x="302" y="236" class="t">no request: the rig's</text>
+  <text x="302" y="254" class="t">default mode</text>
+  <path d="M488,209 H518" class="ln" marker-end="url(#a)"/>
+
+  <!-- stack -->
+  <rect x="522" y="150" width="210" height="118" rx="8" class="box"/>
+  <text x="536" y="176" class="h">Blend stack</text>
+  <text x="536" y="200" class="t">transition row or BlendIn,</text>
+  <text x="536" y="218" class="t">eased weights,</text>
+  <text x="536" y="236" class="t">MinActiveTime hold;</text>
+  <text x="536" y="254" class="t">only the rig's own modes</text>
+  <path d="M732,209 H762" class="ln" marker-end="url(#a)"/>
+
+  <!-- modes -->
+  <rect x="766" y="70" width="484" height="254" rx="10" class="box"/>
+  <text x="782" y="96" class="h">Live modes: Data Assets of C++ stages</text>
+  <text x="782" y="128" class="t">Explore</text><text x="1234" y="128" class="s" text-anchor="end">blending out</text>
+  <g class="m">
+    <rect x="782" y="136" width="52" height="24" rx="5" class="chip"/><text x="789" y="153">Pivot</text>
+    <rect x="840" y="136" width="100" height="24" rx="5" class="chip"/><text x="847" y="153">OrbitByPitch</text>
+    <rect x="946" y="136" width="74" height="24" rx="5" class="chip"/><text x="953" y="153">Shoulder</text>
+    <rect x="1026" y="136" width="100" height="24" rx="5" class="chip"/><text x="1033" y="153">PivotDamping</text>
+    <rect x="1132" y="136" width="46" height="24" rx="5" class="chip"/><text x="1139" y="153">Lens</text>
+  </g>
+  <text x="782" y="192" class="t">Aim</text><text x="1234" y="192" class="s" text-anchor="end">on top, blending in</text>
+  <g class="m">
+    <rect x="782" y="200" width="52" height="24" rx="5" class="chip"/><text x="789" y="217">Pivot</text>
+    <rect x="840" y="200" width="100" height="24" rx="5" class="chip"/><text x="847" y="217">OrbitByPitch</text>
+    <rect x="946" y="200" width="74" height="24" rx="5" class="chip"/><text x="953" y="217">Shoulder</text>
+    <rect x="1026" y="200" width="46" height="24" rx="5" class="chip"/><text x="1033" y="217">Lens</text>
+    <rect x="1078" y="200" width="52" height="24" rx="5" class="chip"/><text x="1085" y="217">Drive</text>
+  </g>
+  <text x="782" y="256" class="t">Level camera</text><text x="1234" y="256" class="s" text-anchor="end">not live</text>
+  <g class="m" opacity="0.55">
+    <rect x="782" y="264" width="52" height="24" rx="5" class="chip"/><text x="789" y="281">Pivot</text>
+    <rect x="840" y="264" width="62" height="24" rx="5" class="chip"/><text x="847" y="281">LookAt</text>
+    <rect x="908" y="264" width="46" height="24" rx="5" class="chip"/><text x="915" y="281">Lens</text>
+  </g>
+  <text x="782" y="312" class="s">each mode runs its stages on its own state and makes one pose</text>
+
+  <!-- connector to row 2 -->
+  <path d="M1008,324 V346 H135 V384" class="ln" marker-end="url(#a)"/>
+
+  <!-- Row 2 -->
+  <rect x="30" y="388" width="212" height="132" rx="8" class="box"/>
+  <text x="44" y="414" class="h">Pose blend</text>
+  <text x="44" y="438" class="m">Stack</text><text x="92" y="438" class="t">bottom-up,</text>
+  <text x="44" y="456" class="t">Linear or AimPoint</text>
+  <text x="44" y="480" class="m">OffsetDecay</text>
+  <text x="44" y="498" class="t">top mode, gap eases out</text>
+  <path d="M242,454 H278" class="ln" marker-end="url(#a)"/>
+
+  <rect x="282" y="388" width="212" height="132" rx="8" class="key"/>
+  <text x="296" y="414" class="h">Collision, once</text>
+  <text x="296" y="438" class="t">on the blended pose, so</text>
+  <text x="296" y="456" class="t">two modes never fight</text>
+  <text x="296" y="474" class="t">over the arm.</text>
+  <text x="296" y="498" class="m">Share</text><text x="342" y="498" class="t">or</text><text x="364" y="498" class="m">Arm</text><text x="398" y="498" class="t">model</text>
+  <path d="M494,454 H530" class="ln" marker-end="url(#a)"/>
+
+  <rect x="534" y="388" width="212" height="132" rx="8" class="key"/>
+  <text x="548" y="414" class="h">Base pose</text>
+  <text x="548" y="438" class="t">where the camera is.</text>
+  <text x="548" y="456" class="t">Gameplay and AI aim</text>
+  <text x="548" y="474" class="t">from here:</text>
+  <text x="548" y="498" class="m">GetAimViewPoint</text>
+  <path d="M746,454 H782" class="ln" marker-end="url(#a)"/>
+
+  <rect x="786" y="388" width="212" height="132" rx="8" class="pic"/>
+  <text x="800" y="414" class="h">Additives</text>
+  <text x="800" y="438" class="t">view kick, FOV punch,</text>
+  <text x="800" y="456" class="t">trauma shake.</text>
+  <text x="800" y="480" class="t">Picture only: they never</text>
+  <text x="800" y="498" class="t">move the aim.</text>
+  <path d="M998,454 H1034" class="ln" marker-end="url(#a)"/>
+
+  <rect x="1038" y="388" width="212" height="132" rx="8" class="box"/>
+  <text x="1052" y="414" class="h">View</text>
+  <text x="1052" y="438" class="m">FMinimalViewInfo</text>
+  <text x="1052" y="456" class="t">to the player camera</text>
+  <text x="1052" y="474" class="t">manager, once per</text>
+  <text x="1052" y="492" class="t">engine frame</text>
+
+  <!-- aim branch -->
+  <path d="M640,520 V566" class="dash" marker-end="url(#a)"/>
+  <text x="652" y="552" class="s">weapon traces, AI sight</text>
+  <!-- control rotation -->
+  <rect x="786" y="570" width="464" height="58" rx="8" class="box"/>
+  <text x="800" y="594" class="t">Camera manager: mode pitch limits, opt-in recentering.</text>
+  <text x="800" y="614" class="t">Otherwise the camera never writes control rotation.</text>
+  <path d="M1144,520 V566" class="ln" marker-end="url(#a)"/>
+  <rect x="534" y="570" width="212" height="58" rx="8" class="box"/>
+  <text x="548" y="594" class="t">Gameplay</text>
+  <text x="548" y="614" class="s">kicks and shakes stay out</text>
+
+  <text x="30" y="560" class="s">Debug it live:</text>
+  <text x="30" y="580" class="m">ShowDebug LightCams</text>
+  <text x="30" y="600" class="m">lightcams.DrawProbes 1</text>
+  <text x="30" y="620" class="m">lightcams.Dump</text>
+</svg>

@@ -3,7 +3,7 @@
 #include "Misc/AutomationTest.h"
 #if WITH_AUTOMATION_TESTS
 #include "CQTest.h"
-#include "LightCamsSolverCollision.h"
+#include "LightCamsStages.h"
 #include "Support/LightCamsTestHelpers.h"
 #include "UObject/UnrealType.h"
 
@@ -55,14 +55,14 @@ TEST_CLASS_WITH_FLAGS(FLightCamsValidationCacheSpec, "LightCams.Validation.Cache
 		ASSERT_THAT(IsFalse(Mode->IsRuntimeValid()));
 		Mode->PitchMin = -50.0f;
 		Mode->PitchMax = 50.0f;
-		// LCR-9: an edit is the edited asset's news; the rig that names the mode follows it.
+		// An edit is the edited asset's news; the rig that names the mode follows it.
 		Rig->MarkModified();
 		ASSERT_THAT(IsFalse(Mode->IsRuntimeValid()));
 		Mode->MarkModified();
 		ASSERT_THAT(IsTrue(Mode->IsRuntimeValid() && Rig->IsRuntimeValid()));
 	}
 
-	/** LCR-9: marking one asset modified rechecks only the runtimes that run it, not every camera in every world. */
+	/** Marking one asset modified rechecks only the runtimes that run it, not every camera in every world. */
 	TEST_METHOD(AnEditRechecksOnlyTheRuntimesThatUseTheAsset)
 	{
 		ULightCamsModeAsset* Used = LightCamsTest::MakeMode(1.0f);

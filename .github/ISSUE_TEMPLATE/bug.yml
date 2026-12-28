@@ -1,0 +1,42 @@
+name: Bug
+description: The camera does something it should not, or the plugin does not build or load
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Plugin version
+      description: "`VersionName` in `LightCams.uplugin`, or the commit"
+      placeholder: 0.7.0
+    validations:
+      required: true
+  - type: input
+    id: engine
+    attributes:
+      label: Engine and platform
+      placeholder: UE 5.9.0, Win64 (MSVC 14.x) / Linux / Mac
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Mode and rig
+      description: >-
+        The stages, solvers and settings that show it. The shortest way is a `Tools/lib/lc_make_rig.py` JSON spec
+        (see `Examples/`), or the output of `lightcams.Dump` while it happens.
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+      description: Steps from a fresh level if you can. A short video helps for feel problems.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: "`LogLightCams` lines, a build error, or `lightcams.LogCollision 1` output for collision"
+      render: text

@@ -1,14 +1,14 @@
 // Copyright (c) 2026 Aleksandr Kardakov. Licensed under the MIT License. See LICENSE.
 
 #include "LightCamsComponent.h"
+#include "LightCamsComponentCore.h"
 
 #include "LightCamsFallbackStage.h"
 #include "LightCamsDiagnostics.h"
 #include "LightCamsLog.h"
-#include "LightCamsPitchModifier.h"
 #include "LightCamsPlayerCameraManager.h"
-#include "LightCamsSolverCollision.h"
-#include "LightCamsTarget.h"
+#include "LightCamsStages.h"
+#include "LightCamsTypes.h"
 #include "LightCamsWorldSubsystem.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/Pawn.h"
@@ -58,6 +58,7 @@ void FLightCamsStage_BuiltInFallback::Evaluate(
 
 ULightCamsComponent::ULightCamsComponent(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
+	, Core(MakePimpl<FLightCamsComponentCore>())
 {
 	PrimaryComponentTick.bCanEverTick = false;
 }
@@ -93,7 +94,7 @@ void ULightCamsComponent::OnRegister()
 	{
 		Registry->Register(*this);
 	}
-	WorldSweeper.SetWorld(GetWorld());
+	Core->WorldSweeper.SetWorld(GetWorld());
 	BuildFallback();
 	ULightCamsRigAsset* Selected = ConfiguredRig;
 	if (!Selected || !Selected->IsRuntimeValid())
@@ -106,7 +107,7 @@ void ULightCamsComponent::OnRegister()
 		}
 		Selected = FallbackRig;
 	}
-	Runtime.SetRig(Selected);
+	Core->Runtime.SetRig(Selected);
 	if (!ConfiguredRig && !SoftRig.IsNull() && !PendingRigLoad.IsValid())
 	{
 		SetRigAsync(SoftRig);
@@ -129,19 +130,26 @@ void ULightCamsComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		bEnded = true;
 		CancelRigLoad();
 		ReleasePitchModifier();
-		ViewControl.Reset();
+		Core->ViewControl.Reset();
 		Anchor.Reset();
-		Runtime.Reset();
-		Params.Reset();
+		Core->Runtime.Reset();
+		Core->Params.Reset();
 		ViewFollowers.Reset();
 		LastEvaluationFrame = 0;
 		bHasLastView = false;
 		HeldRotation.Reset();
 		LastRotationManager.Reset();
 		bLastCameraCut = false;
-		WorldSweeper.SetWorld(nullptr);
+		Core->WorldSweeper.SetWorld(nullptr);
 	}
 	Super::EndPlay(EndPlayReason);
+}
+
+void ULightCamsComponent::SetCollisionIgnoredActors(const TArray<AActor*>& Actors)
+{
+	TArray<const AActor*, TInlineAllocator<4>> Const;
+	for (AActor* Actor : Actors) Const.Add(Actor);
+	Core->WorldSweeper.SetIgnoredActors(Const);
 }
 
 void ULightCamsComponent::SetRig(ULightCamsRigAsset* InRig)
@@ -161,7 +169,7 @@ void ULightCamsComponent::SetRig(ULightCamsRigAsset* InRig)
 		Selected = FallbackRig;
 	}
 	ConfiguredRig = InRig;
-	Runtime.SetRig(Selected);
+	Core->Runtime.SetRig(Selected);
 }
 
 void ULightCamsComponent::SetRigAsync(TSoftObjectPtr<ULightCamsRigAsset> InRig)
@@ -207,78 +215,105 @@ void ULightCamsComponent::CancelRigLoad()
 void ULightCamsComponent::RequestMode(UObject* Requester, ULightCamsModeAsset* Mode, int32 Priority, USceneComponent* InAnchor)
 {
 	if (!IsMutationThread()) { return; }
-	Runtime.GetResolver().Request(Requester, Mode, Priority, InAnchor);
+	const ULightCamsRigAsset* CurrentRig = GetRig();
+	if (Mode && CurrentRig && !CurrentRig->HasMode(Mode))
+	{
+		// A camera runs only its rig's modes: list the mode in the rig's Modes (or ask by tag).
+		if (!bWarnedForeignMode)
+		{
+			UE_LOG(LogLightCams, Warning, TEXT("LightCams: %s asked %s for mode %s, which its rig %s does not have; the request is dropped (warned once)."),
+				*GetNameSafe(Requester), *GetPathNameSafe(this), *GetNameSafe(Mode), *GetNameSafe(CurrentRig));
+			bWarnedForeignMode = true;
+		}
+		Core->Runtime.GetResolver().Clear(Requester);
+		return;
+	}
+	Core->Runtime.GetResolver().Request(Requester, Mode, Priority, InAnchor);
+}
+
+bool ULightCamsComponent::RequestModeByTag(UObject* Requester, FGameplayTag ModeTag, int32 Priority, USceneComponent* InAnchor)
+{
+	if (!IsMutationThread()) { return false; }
+	const ULightCamsRigAsset* CurrentRig = GetRig();
+	ULightCamsModeAsset* Mode = CurrentRig ? CurrentRig->FindMode(ModeTag) : nullptr;
+	if (!Mode)
+	{
+		Core->Runtime.GetResolver().Clear(Requester);
+		return false;
+	}
+	Core->Runtime.GetResolver().Request(Requester, Mode, Priority, InAnchor);
+	return true;
 }
 
 void ULightCamsComponent::ClearRequest(UObject* Requester)
 {
 	if (!IsMutationThread()) { return; }
-	Runtime.GetResolver().Clear(Requester);
+	Core->Runtime.GetResolver().Clear(Requester);
 }
 
 void ULightCamsComponent::ClearAllRequests()
 {
 	if (!IsMutationThread()) { return; }
-	Runtime.GetResolver().ClearAll();
+	Core->Runtime.GetResolver().ClearAll();
 }
 
 void ULightCamsComponent::SetParam(FGameplayTag Name, float Value)
 {
 	if (!IsMutationThread()) { return; }
-	Params.SetBase(Name, Value);
+	Core->Params.SetBase(Name, Value);
 }
 
 void ULightCamsComponent::ClearParam(FGameplayTag Name)
 {
 	if (!IsMutationThread()) { return; }
-	Params.ClearBase(Name);
+	Core->Params.ClearBase(Name);
 }
 
 float ULightCamsComponent::GetParam(FGameplayTag Name, float DefaultValue) const
 {
-	return Params.Get().Get(Name, DefaultValue);
+	return Core->Params.Get().Get(Name, DefaultValue);
 }
 
 void ULightCamsComponent::SetParamOverride(UObject* Source, FGameplayTag Name, float Value, float Weight, float Below, int32 Priority)
 {
 	if (!IsMutationThread()) { return; }
-	Params.SetOverride(Source, Name, Value, Weight, Below, Priority);
+	Core->Params.SetOverride(Source, Name, Value, Weight, Below, Priority);
 }
 
 void ULightCamsComponent::ClearParamOverride(UObject* Source, FGameplayTag Name)
 {
 	if (!IsMutationThread()) { return; }
-	Params.ClearOverride(Source, Name);
+	Core->Params.ClearOverride(Source, Name);
 }
 
 void ULightCamsComponent::ClearParamOverrides(UObject* Source)
 {
 	if (!IsMutationThread()) { return; }
-	Params.ClearOverrides(Source);
+	Core->Params.ClearOverrides(Source);
 }
 
 void ULightCamsComponent::AddViewKick(const FRotator& Kick)
 {
 	if (!IsMutationThread()) { return; }
-	Runtime.AddViewKick(Kick);
+	Core->Runtime.AddViewKick(Kick);
 }
 
 void ULightCamsComponent::AddFovPunch(float Degrees)
 {
 	if (!IsMutationThread()) { return; }
-	Runtime.AddFovPunch(Degrees);
+	Core->Runtime.AddFovPunch(Degrees);
 }
 
 void ULightCamsComponent::AddTrauma(float Amount)
 {
 	if (!IsMutationThread()) { return; }
-	Runtime.AddTrauma(Amount);
+	Core->Runtime.AddTrauma(Amount);
 }
 
 bool ULightCamsComponent::SendCameraEvent(const FLightCamsEvent& Event)
 {
 	if (!IsMutationThread()) { return false; }
-	return Runtime.SendEvent(Event);
+	return Core->Runtime.SendEvent(Event);
 }
 
 int32 ULightCamsComponent::AddTraumaAt(const UObject* WorldContextObject, FVector Location, float Amount, float InnerRadius, float OuterRadius)
@@ -319,25 +354,25 @@ int32 ULightCamsComponent::AddTraumaAt(const UObject* WorldContextObject, FVecto
 void ULightCamsComponent::LookAtPoint(FVector Point, float Speed, float Duration)
 {
 	if (!IsMutationThread() || Point.ContainsNaN()) { return; }
-	ViewControl.LookAtPoint(Point, Speed, Duration);
+	Core->ViewControl.LookAtPoint(Point, Speed, Duration);
 }
 
 void ULightCamsComponent::LookAtActor(AActor* Actor, float Speed, float Duration)
 {
 	if (!IsMutationThread() || !Actor) { return; }
-	ViewControl.LookAtActor(Actor, Speed, Duration);
+	Core->ViewControl.LookAtActor(Actor, Speed, Duration);
 }
 
 void ULightCamsComponent::TurnTo(FRotator Rotation, float Speed)
 {
 	if (!IsMutationThread() || Rotation.ContainsNaN()) { return; }
-	ViewControl.TurnTo(Rotation, Speed);
+	Core->ViewControl.TurnTo(Rotation, Speed);
 }
 
 void ULightCamsComponent::StopAttention()
 {
 	if (!IsMutationThread()) { return; }
-	ViewControl.StopAttention();
+	Core->ViewControl.StopAttention();
 }
 
 void ULightCamsComponent::SetAnchor(USceneComponent* InAnchor)
@@ -358,7 +393,7 @@ void ULightCamsComponent::ClearAnchor(USceneComponent* Only)
 USceneComponent* ULightCamsComponent::GetAnchor() const
 {
 	const USceneComponent* TopAnchor = nullptr;
-	return const_cast<USceneComponent*>(Runtime.TryGetTopAnchor(TopAnchor) ? TopAnchor : Anchor.Get());
+	return const_cast<USceneComponent*>(Core->Runtime.TryGetTopAnchor(TopAnchor) ? TopAnchor : Anchor.Get());
 }
 
 bool ULightCamsComponent::ApplyRecenter(float DeltaTime, const FRotator& ViewRotation, FRotator& InOutDeltaRot)
@@ -366,11 +401,11 @@ bool ULightCamsComponent::ApplyRecenter(float DeltaTime, const FRotator& ViewRot
 	if (!IsMutationThread()) { return false; }
 	FLightCamsViewControl::FInputs Inputs;
 	Inputs.TopMode = GetTopMode();
-	Inputs.Limits = Runtime.GetEffectivePitchLimits();
-	Inputs.Params = &Params.Get();
+	Inputs.Limits = Core->Runtime.GetEffectivePitchLimits();
+	Inputs.Params = &Core->Params.Get();
 	Inputs.Target = GetTarget();
 	Inputs.ViewLocation = GetComponentLocation();
-	return ViewControl.Process(Inputs, DeltaTime, ViewRotation, InOutDeltaRot, GFrameCounter);
+	return Core->ViewControl.Process(Inputs, DeltaTime, ViewRotation, InOutDeltaRot, GFrameCounter);
 }
 
 void ULightCamsComponent::ProcessViewRotation(APlayerCameraManager& Manager, float DeltaTime, const FRotator& ViewRotation, FRotator& InOutDeltaRot)
@@ -395,8 +430,8 @@ void ULightCamsComponent::ProcessViewRotation(APlayerCameraManager& Manager, flo
 	}
 	LastRotationManager = &Manager;
 	LastRotationFrame = GFrameCounter;
-	Runtime.AdvancePitchLimits(DeltaTime, GFrameCounter);
-	const FLightCamsPitchLimits Limits = Runtime.GetEffectivePitchLimits();
+	Core->Runtime.AdvancePitchLimits(DeltaTime, GFrameCounter);
+	const FLightCamsPitchLimits Limits = Core->Runtime.GetEffectivePitchLimits();
 	// The game's limits stay the outer bound: a mode narrows them, it never opens what the game closed.
 	const float Min = FMath::Max(Limits.Min, GameLimits.Min);
 	const float Max = FMath::Min(Limits.Max, GameLimits.Max);
@@ -408,7 +443,7 @@ void ULightCamsComponent::ProcessViewRotation(APlayerCameraManager& Manager, flo
 void ULightCamsComponent::ResetCamera()
 {
 	if (!IsMutationThread()) { return; }
-	Runtime.RequestReset();
+	Core->Runtime.RequestReset();
 }
 
 void ULightCamsComponent::SetControlRotation(FRotator Rotation)
@@ -426,7 +461,7 @@ void ULightCamsComponent::ClearControlRotation()
 bool ULightCamsComponent::GetAimViewPoint(FVector& OutLocation, FRotator& OutRotation) const
 {
 	FLightCamsPose Base;
-	if (!Runtime.TryGetBasePose(Base))
+	if (!Core->Runtime.TryGetBasePose(Base))
 	{
 		return false;
 	}
@@ -438,7 +473,7 @@ bool ULightCamsComponent::GetAimViewPoint(FVector& OutLocation, FRotator& OutRot
 bool ULightCamsComponent::GetPresentationOffset(FVector& OutLocation, FRotator& OutRotation) const
 {
 	FLightCamsPose Base;
-	if (!Runtime.TryGetBasePose(Base) || LastEvaluationFrame == 0)
+	if (!Core->Runtime.TryGetBasePose(Base) || LastEvaluationFrame == 0)
 	{
 		return false;
 	}
@@ -495,54 +530,54 @@ APlayerCameraManager* ULightCamsComponent::GetViewingManager() const
 bool ULightCamsComponent::AdvancePitchLimits(float DeltaTime, uint64 FrameCounter)
 {
 	if (!IsMutationThread()) { return false; }
-	return Runtime.AdvancePitchLimits(DeltaTime, FrameCounter);
+	return Core->Runtime.AdvancePitchLimits(DeltaTime, FrameCounter);
 }
 
 FLightCamsPitchLimits ULightCamsComponent::GetEffectivePitchLimits() const
 {
-	return Runtime.GetEffectivePitchLimits();
+	return Core->Runtime.GetEffectivePitchLimits();
 }
 
 FLightCamsPitchLimits ULightCamsComponent::GetDesiredPitchLimits() const
 {
-	return Runtime.GetDesiredPitchLimits();
+	return Core->Runtime.GetDesiredPitchLimits();
 }
 
 bool ULightCamsComponent::HasBasePose() const
 {
-	return Runtime.HasBasePose();
+	return Core->Runtime.HasBasePose();
 }
 
 bool ULightCamsComponent::TryGetBasePose(FLightCamsPose& OutPose) const
 {
-	return Runtime.TryGetBasePose(OutPose);
+	return Core->Runtime.TryGetBasePose(OutPose);
 }
 
 ULightCamsModeAsset* ULightCamsComponent::GetTopMode() const
 {
-	return Runtime.GetTopMode();
+	return Core->Runtime.GetTopMode();
 }
 
 ULightCamsModeAsset* ULightCamsComponent::GetRequestedModeDiagnostic()
 {
 	if (!IsMutationThread()) { return nullptr; }
-	return Runtime.GetResolver().Resolve(nullptr, nullptr);
+	return Core->Runtime.GetResolver().Resolve(nullptr, nullptr);
 }
 
 const ULightCamsRigAsset* ULightCamsComponent::GetRig() const
 {
-	return Runtime.GetRig();
+	return Core->Runtime.GetRig();
 }
 
 void ULightCamsComponent::GetMemoryProbe(FLightCamsMemoryProbe& Out) const
 {
-	Runtime.GetMemoryProbe(Out);
+	Core->Runtime.GetMemoryProbe(Out);
 }
 
 void ULightCamsComponent::GetSnapshot(FLightCamsSnapshot& Out) const
 {
 	Out = {};
-	const TArray<FLightCamsLiveEntry, TInlineAllocator<8>>& Live = Runtime.GetLive();
+	const TArray<FLightCamsLiveEntry, TInlineAllocator<8>>& Live = Core->Runtime.GetLive();
 	for (int32 Index = 0; Index < Live.Num(); ++Index)
 	{
 		const FLightCamsLiveEntry& Entry = Live[Index];
@@ -550,29 +585,29 @@ void ULightCamsComponent::GetSnapshot(FLightCamsSnapshot& Out) const
 		Snapshot.Name = Entry.Mode ? Entry.Mode->GetFName() : NAME_None;
 		Snapshot.Tag = Entry.Mode ? Entry.Mode->ModeTag : FGameplayTag();
 		Snapshot.Weight = Entry.Weight;
-		Snapshot.Contribution = Runtime.GetLiveContribution(Index);
+		Snapshot.Contribution = Core->Runtime.GetLiveContribution(Index);
 	}
 	TArray<FLightCamsRequestInfo> Requests;
-	Runtime.GetResolver().GetRequests(Requests);
+	Core->Runtime.GetResolver().GetRequests(Requests);
 	for (const FLightCamsRequestInfo& Request : Requests)
 	{
 		const UObject* Requester = Request.Requester.Get();
 		Out.Requests.Add({ Requester ? Requester->GetFName() : NAME_None, Request.Mode ? Request.Mode->GetFName() : NAME_None, Request.Priority });
 	}
-	Out.Params.Append(Params.Get().GetValues());
-	Out.ParamBase.Append(Params.GetBase().GetValues());
+	Out.Params.Append(Core->Params.Get().GetValues());
+	Out.ParamBase.Append(Core->Params.GetBase().GetValues());
 	TArray<FLightCamsParamOverride> Overrides;
-	Params.GetOverrides(Overrides);
+	Core->Params.GetOverrides(Overrides);
 	for (const FLightCamsParamOverride& Override : Overrides)
 	{
 		const UObject* Source = Override.Source.Get();
 		Out.ParamOverrides.Add({ Source ? Source->GetFName() : NAME_None, Override.Name, Override.Value, Override.Weight, Override.Priority });
 	}
-	Out.HoldRemaining = Runtime.GetHoldRemaining();
-	Out.DesiredPitch = Runtime.GetDesiredPitchLimits();
-	Out.EffectivePitch = Runtime.GetEffectivePitchLimits();
-	Runtime.GetMemoryProbe(Out.Memory);
-	Out.Counters = Runtime.GetCounters();
+	Out.HoldRemaining = Core->Runtime.GetHoldRemaining();
+	Out.DesiredPitch = Core->Runtime.GetDesiredPitchLimits();
+	Out.EffectivePitch = Core->Runtime.GetEffectivePitchLimits();
+	Core->Runtime.GetMemoryProbe(Out.Memory);
+	Out.Counters = Core->Runtime.GetCounters();
 }
 
 ULightCamsComponent* ULightCamsComponent::FindActive(const AActor* Target)
@@ -629,11 +664,11 @@ bool ULightCamsComponent::IsModeActive(FGameplayTag Tag, bool bExact) const
 
 float ULightCamsComponent::GetModeWeight(FGameplayTag Tag, bool bExact) const
 {
-	const TArray<FLightCamsLiveEntry, TInlineAllocator<8>>& Live = Runtime.GetLive();
+	const TArray<FLightCamsLiveEntry, TInlineAllocator<8>>& Live = Core->Runtime.GetLive();
 	float Weight = 0.0f;
 	for (int32 Index = 0; Index < Live.Num(); ++Index)
 	{
-		Weight += LightCamsComponentPrivate::CarriesTag(Live[Index].Mode, Tag, bExact) ? Runtime.GetLiveContribution(Index) : 0.0f;
+		Weight += LightCamsComponentPrivate::CarriesTag(Live[Index].Mode, Tag, bExact) ? Core->Runtime.GetLiveContribution(Index) : 0.0f;
 	}
 	return FMath::Min(Weight, 1.0f);
 }
@@ -768,9 +803,15 @@ void ULightCamsComponent::EvaluateViewNow(float DeltaTime, FMinimalViewInfo& Des
 	// cut), and a frame without a view from this camera (another view target had the screen meanwhile).
 	const APlayerCameraManager* Viewing = GetViewingManager();
 	const bool bCameraCut = Viewing && Viewing->bGameCameraCutThisFrame;
-	if ((bCameraCut && !bLastCameraCut) || (LastEvaluationFrame != 0 && GFrameCounter > LastEvaluationFrame + 1))
+	// Frames skipped while the world was paused (real time ran, unpaused time did not) are no gap.
+	const UWorld* World = GetWorld();
+	const double RealTime = World ? World->GetRealTimeSeconds() : 0.0;
+	const double UnpausedTime = World ? World->GetUnpausedTimeSeconds() : 0.0;
+	const bool bPausedGap = RealTime > LastEvaluationRealTime && UnpausedTime <= LastEvaluationUnpausedTime;
+	const bool bMissedFrames = LastEvaluationFrame != 0 && GFrameCounter > LastEvaluationFrame + 1 && !bPausedGap;
+	if ((bCameraCut && !bLastCameraCut) || bMissedFrames)
 	{
-		Runtime.RequestReset();
+		Core->Runtime.RequestReset();
 	}
 	bLastCameraCut = bCameraCut;
 
@@ -779,25 +820,27 @@ void ULightCamsComponent::EvaluateViewNow(float DeltaTime, FMinimalViewInfo& Des
 	Context.World = GetWorld();
 	Context.DeltaTime = DeltaTime;
 	Context.ControlRotation = ControlRotation;
-	Context.Params = &Params.Get();
+	Context.Params = &Core->Params.Get();
 	Context.Anchor = Anchor.Get();
-	const FLightCamsLookInput Look = ViewControl.GetLookInput(GFrameCounter);
+	const FLightCamsLookInput Look = Core->ViewControl.GetLookInput(GFrameCounter);
 	Context.LookInput = &Look;
-	WorldSweeper.SetWorld(GetWorld());
-	Context.Sweeper = &WorldSweeper;
+	Core->WorldSweeper.SetWorld(GetWorld());
+	Context.Sweeper = &Core->WorldSweeper;
 
 	FLightCamsPose Pose;
-	if (!Runtime.Evaluate(Context, FallbackMode, Pose))
+	if (!Core->Runtime.Evaluate(Context, FallbackMode, Pose))
 	{
 		return;
 	}
 	LastEvaluationFrame = GFrameCounter;
+	LastEvaluationRealTime = RealTime;
+	LastEvaluationUnpausedTime = UnpausedTime;
 	LastFinalPose = Pose;
 
 	SetWorldLocationAndRotation(Pose.Location, Pose.Rotation);
 	// Followers get the base pose: view kicks and FOV punches are presentation and must not move aim traces.
 	FLightCamsPose Base = Pose;
-	Runtime.TryGetBasePose(Base);
+	Core->Runtime.TryGetBasePose(Base);
 	for (const TWeakObjectPtr<USceneComponent>& Follower : ViewFollowers)
 	{
 		if (USceneComponent* Valid = Follower.Get()) { Valid->SetWorldLocationAndRotation(Base.Location, Base.Rotation); }
@@ -812,7 +855,7 @@ void ULightCamsComponent::EvaluateViewNow(float DeltaTime, FMinimalViewInfo& Des
 		{
 			GEngine->AddOnScreenDebugMessage(reinterpret_cast<uint64>(this), 0.0f, FColor::Cyan,
 				FString::Printf(TEXT("LightCams %s live=%d cache=%d queries=%llu"), *GetName(), Probe.LiveNum,
-					Probe.CachedModeNum, static_cast<unsigned long long>(WorldSweeper.GetQueryCount())));
+					Probe.CachedModeNum, static_cast<unsigned long long>(Core->WorldSweeper.GetQueryCount())));
 		}
 	}
 #endif
@@ -824,5 +867,10 @@ void ULightCamsComponent::AddReferencedObjects(UObject* InThis, FReferenceCollec
 	ULightCamsComponent* Component = CastChecked<ULightCamsComponent>(InThis);
 	Collector.AddReferencedObject(Component->FallbackMode);
 	Collector.AddReferencedObject(Component->FallbackRig);
-	Component->Runtime.AddReferencedObjects(Collector, Component);
+	Component->Core->Runtime.AddReferencedObjects(Collector, Component);
 }
+
+bool ULightCamsComponent::HasAttention() const { return Core->ViewControl.HasAttention(); }
+FLightCamsLookInput ULightCamsComponent::GetLookInput() const { return Core->ViewControl.GetLookInput(GFrameCounter); }
+uint64 ULightCamsComponent::GetCollisionQueryCount() const { return Core->WorldSweeper.GetQueryCount(); }
+void ULightCamsComponent::ResetCollisionQueryCount() { Core->WorldSweeper.ResetCounters(); }

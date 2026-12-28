@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Aleksandr Kardakov. Licensed under the MIT License. See LICENSE.
 
-#include "LightCamsStageOrbit.h"
+#include "LightCamsStages.h"
 
-#include "LightCamsTarget.h"
+#include "LightCamsTypes.h"
 
 namespace FLightCamsStageOrbitPrivate
 {

@@ -13,7 +13,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsStackSpec, "LightCams.Stack",
 		FLightCamsRuntime Runtime;
 		ULightCamsModeAsset* A = LightCamsTest::MakeMode(0.0f);
 		ULightCamsModeAsset* B = LightCamsTest::MakeMode(100.0f, 1.0f);
-		Runtime.SetRig(LightCamsTest::MakeRig(A));
+		Runtime.SetRig(LightCamsTest::MakeRig(A, { B }));
 		FLightCamsPose Pose;
 		ASSERT_THAT(IsTrue(Runtime.Evaluate(LightCamsTest::Context(0.0f), nullptr, Pose)));
 		UObject* Requester = NewObject<ULightCamsTestObject>();
@@ -36,7 +36,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsStackSpec, "LightCams.Stack",
 		ULightCamsModeAsset* A = LightCamsTest::MakeMode(0.0f);
 		ULightCamsModeAsset* B = LightCamsTest::MakeMode(100.0f, 1.0f, ELightCamsTestStateType::State4);
 		ULightCamsModeAsset* C = LightCamsTest::MakeMode(200.0f, 1.0f);
-		Runtime.SetRig(LightCamsTest::MakeRig(A));
+		Runtime.SetRig(LightCamsTest::MakeRig(A, { B, C }));
 		FLightCamsPose Pose;
 		Runtime.Evaluate(LightCamsTest::Context(0.0f), nullptr, Pose);
 		UObject* BRequester = NewObject<ULightCamsTestObject>();
@@ -53,25 +53,54 @@ TEST_CLASS_WITH_FLAGS(FLightCamsStackSpec, "LightCams.Stack",
 		ASSERT_THAT(AreEqual(ResetsBeforeRepush, FLightCamsTestStage::ResetCalls));
 	}
 
-	TEST_METHOD(NinthModeGrowsCacheAndRemainsValid)
+	// Every live mode keeps its contribution through a re-push, so the reorder alone does not move the pose.
+	TEST_METHOD(RePushKeepsThePose)
 	{
-		TestRunner->AddExpectedError(TEXT("mode cache grew beyond"), EAutomationExpectedErrorFlags::Contains, 1);
+		FLightCamsRuntime Runtime;
+		ULightCamsModeAsset* A = LightCamsTest::MakeMode(0.0f);
+		ULightCamsModeAsset* B = LightCamsTest::MakeMode(100.0f, 1.0f);
+		ULightCamsModeAsset* C = LightCamsTest::MakeMode(200.0f, 1.0f);
+		Runtime.SetRig(LightCamsTest::MakeRig(A, { B, C }));
+		FLightCamsPose Pose;
+		Runtime.Evaluate(LightCamsTest::Context(0.0f), nullptr, Pose);
+		UObject* BRequester = NewObject<ULightCamsTestObject>();
+		UObject* CRequester = NewObject<ULightCamsTestObject>();
+		Runtime.GetResolver().Request(BRequester, B, 1);
+		Runtime.Evaluate(LightCamsTest::Context(0.45f), nullptr, Pose);
+		Runtime.GetResolver().Request(CRequester, C, 2);
+		Runtime.Evaluate(LightCamsTest::Context(0.25f), nullptr, Pose);
+		const double Before = Pose.Location.X;
+		Runtime.GetResolver().Request(BRequester, B, 3);
+		ASSERT_THAT(IsTrue(Runtime.Evaluate(LightCamsTest::Context(0.0f), nullptr, Pose)));
+		ASSERT_THAT(IsTrue(Runtime.GetTopMode() == B));
+		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(Before, Pose.Location.X, 0.01), TEXT("the re-push moved the pose")));
+	}
+
+	/** A camera runs only its rig's modes, so their number bounds the state it keeps however often requests change. */
+	TEST_METHOD(StateIsBoundedByTheRigsModesAndAForeignModeIsNotRun)
+	{
 		FLightCamsRuntime Runtime;
 		ULightCamsModeAsset* First = LightCamsTest::MakeMode(0.0f);
-		Runtime.SetRig(LightCamsTest::MakeRig(First));
+		TArray<ULightCamsModeAsset*> Listed{ LightCamsTest::MakeMode(1.0f), LightCamsTest::MakeMode(2.0f), LightCamsTest::MakeMode(3.0f) };
+		Runtime.SetRig(LightCamsTest::MakeRig(First, Listed));
 		FLightCamsPose Pose;
 		Runtime.Evaluate(LightCamsTest::Context(0.01f), nullptr, Pose);
 		UObject* Requester = NewObject<ULightCamsTestObject>();
-		for (int32 Index = 1; Index < 9; ++Index)
+		for (int32 Index = 1; Index < 20; ++Index)
 		{
-			ULightCamsModeAsset* Mode = LightCamsTest::MakeMode(static_cast<float>(Index));
+			ULightCamsModeAsset* Mode = Listed[Index % Listed.Num()];
 			ASSERT_THAT(IsTrue(Runtime.GetResolver().Request(Requester, Mode, Index)));
 			ASSERT_THAT(IsTrue(Runtime.Evaluate(LightCamsTest::Context(0.01f), nullptr, Pose)));
+			ASSERT_THAT(IsTrue(Runtime.GetTopMode() == Mode));
 		}
 		FLightCamsMemoryProbe Probe;
 		Runtime.GetMemoryProbe(Probe);
-		ASSERT_THAT(AreEqual(9, Probe.CachedModeNum));
-		ASSERT_THAT(IsTrue(Probe.CachedModeCapacity >= 9));
+		ASSERT_THAT(IsTrue(Probe.CachedModeNum <= 1 + Listed.Num(), TEXT("more mode states than the rig has modes")));
+
+		ULightCamsModeAsset* Foreign = LightCamsTest::MakeMode(9.0f);
+		ASSERT_THAT(IsTrue(Runtime.GetResolver().Request(Requester, Foreign, 100)));
+		ASSERT_THAT(IsTrue(Runtime.Evaluate(LightCamsTest::Context(0.01f), nullptr, Pose)));
+		ASSERT_THAT(IsTrue(Runtime.GetTopMode() == First, TEXT("a mode outside the rig ran")));
 	}
 
 	TEST_METHOD(ZeroDeltaDoesNotAdvanceStateAndNaNDoesNotMutateRuntime)
@@ -101,7 +130,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsStackSpec, "LightCams.Stack",
 		B->BlendFunction = ELightCamsBlendFunction::EaseOut;
 		B->BlendExponent = 2.0f;
 		FLightCamsRuntime Runtime;
-		Runtime.SetRig(LightCamsTest::MakeRig(A));
+		Runtime.SetRig(LightCamsTest::MakeRig(A, { B }));
 		FLightCamsPose Pose;
 		Runtime.Evaluate(LightCamsTest::Context(0.0f), nullptr, Pose);
 		UObject* Requester = NewObject<ULightCamsTestObject>();

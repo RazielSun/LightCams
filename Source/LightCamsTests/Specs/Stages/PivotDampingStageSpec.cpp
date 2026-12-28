@@ -3,8 +3,7 @@
 #include "Misc/AutomationTest.h"
 #if WITH_AUTOMATION_TESTS
 #include "CQTest.h"
-#include "LightCamsStagePivot.h"
-#include "LightCamsStagePivotDamping.h"
+#include "LightCamsStages.h"
 #include "Support/LightCamsStageFixture.h"
 #include "Support/LightCamsTestHelpers.h"
 
@@ -201,7 +200,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsPivotDampingStageSpec, "LightCams.Stages.PivotDa
 			ULightCamsModeAsset* A = MakeDampedMode(TEXT("Lag"));
 			ULightCamsModeAsset* B = MakeDampedMode(bMatch ? TEXT("Lag") : TEXT("Other"));
 			FLightCamsRuntime Runtime;
-			Runtime.SetRig(LightCamsTest::MakeRig(A));
+			Runtime.SetRig(LightCamsTest::MakeRig(A, { B }));
 			FLightCamsPose Pose;
 			FVector Start = Fixture.Character.GetActorLocation();
 			for (int32 Frame = 0; Frame < 180; ++Frame)

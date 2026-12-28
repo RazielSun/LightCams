@@ -65,6 +65,22 @@ TEST_CLASS_WITH_FLAGS(FLightCamsWorldSweeperSpec, "LightCams.World.Sweeper",
 		ASSERT_THAT(AreEqual(static_cast<uint64>(1), Sweeper.GetQueryCount()));
 	}
 
+	TEST_METHOD(IgnoredActorsLetTheSweepThroughUntilCleared)
+	{
+		FActorTestSpawner Spawner;
+		AActor& Near = AddBlocker(Spawner, 40.0f);
+		AActor& Far = AddBlocker(Spawner, 70.0f);
+		FLightCamsWorldSweeper Sweeper(&Spawner.GetWorld());
+		const AActor* Ignored[] = { &Near };
+		Sweeper.SetIgnoredActors(Ignored);
+		FLightCamsSweepHit Hit;
+		ASSERT_THAT(IsTrue(Sweeper.Sweep(WorldRequest(), Hit)));
+		ASSERT_THAT(IsTrue(Hit.Actor.Get() == &Far));
+		Sweeper.SetIgnoredActors({});
+		ASSERT_THAT(IsTrue(Sweeper.Sweep(WorldRequest(), Hit)));
+		ASSERT_THAT(IsTrue(Hit.Actor.Get() == &Near));
+	}
+
 	TEST_METHOD(PawnBeforeWallCannotMaskWall)
 	{
 		FActorTestSpawner Spawner;
@@ -114,7 +130,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsWorldSweeperSpec, "LightCams.World.Sweeper",
 		ASSERT_THAT(AreEqual(Before + 1, Cache->GetRebuildCount()));
 	}
 
-	/** R21: the ignore list is not a scan of the whole world every frame. */
+	/** The ignore list is not a scan of the whole world every frame. */
 	TEST_METHOD(TheIgnoreListIsNotRebuiltEveryFrame)
 	{
 		const uint64 SavedFrame = GFrameCounter;
@@ -156,7 +172,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsWorldSweeperSpec, "LightCams.World.Sweeper",
 		ASSERT_THAT(IsTrue(Hit.Actor.Get() == &Wall));
 	}
 
-	/** LCR-8: more pass-through bodies than retries in front of a wall: the ray stops at the last one, never "free". */
+	/** More pass-through bodies than retries in front of a wall: the ray stops at the last one, never "free". */
 	TEST_METHOD(RetriesThatRunOutCountTheBodyInTheWay)
 	{
 		FActorTestSpawner Spawner;
@@ -168,7 +184,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsWorldSweeperSpec, "LightCams.World.Sweeper",
 		ASSERT_THAT(IsTrue(Hit.Location.X < 70.0));
 	}
 
-	/** LCR-8: a vehicle in front of the camera costs one query per frame once a sweep went through it. */
+	/** A vehicle in front of the camera costs one query per frame once a sweep went through it. */
 	TEST_METHOD(APawnTheSweepWentThroughIsLeftOutNextFrame)
 	{
 		const uint64 SavedFrame = GFrameCounter;
@@ -187,7 +203,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsWorldSweeperSpec, "LightCams.World.Sweeper",
 		ASSERT_THAT(AreEqual(static_cast<uint64>(3), Queries));
 	}
 
-	/** LCR-8: a solver that lets pawns block stops at a vehicle's body. */
+	/** A solver that lets pawns block stops at a vehicle's body. */
 	TEST_METHOD(PawnsBlockWhenTheRequestSaysSo)
 	{
 		FActorTestSpawner Spawner;

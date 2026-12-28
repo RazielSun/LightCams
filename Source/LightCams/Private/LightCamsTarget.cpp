@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Aleksandr Kardakov. Licensed under the MIT License. See LICENSE.
 
-#include "LightCamsTarget.h"
+#include "LightCamsTypes.h"
 
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Pawn.h"
 #include "LightCamsRuntime.h"
 
@@ -50,6 +51,18 @@ void LightCamsTarget::Describe(const AActor* Target, FLightCamsTargetInfo& Out, 
 	Out.Velocity = Target->GetVelocity();
 	Out.Collision = Cast<UPrimitiveComponent>(Target->GetRootComponent());
 	Out.CollisionHalfHeight = Target->GetSimpleCollisionHalfHeight();
+	Out.Up = Target->GetActorUpVector();
+	Out.Feet = Out.Location - Out.Up * Out.CollisionHalfHeight;
+	Out.Scale = Out.Collision.IsValid() ? static_cast<float>(Out.Collision->GetComponentScale().Z) : 1.0f;
+	if (Character)
+	{
+		// Stance from the body's own height: standing half height (the class default) down to the crouched one.
+		const float Standing = Character->GetClass()->GetDefaultObject<ACharacter>()->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight();
+		const UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
+		const float Crouched = Movement ? Movement->GetCrouchedHalfHeight() : Standing;
+		const float Current = Character->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight();
+		Out.Stance = Standing > Crouched ? FMath::Clamp((Standing - Current) / (Standing - Crouched), 0.0f, 1.0f) : 0.0f;
+	}
 	if (Character)
 	{
 		// Standing eye height above the actor whatever the current crouch: the capsule drop is added back.

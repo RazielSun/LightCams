@@ -13,7 +13,7 @@
 #include "LightCamsComponent.h"
 #include "LightCamsLog.h"
 #include "LightCamsPlayers.h"
-#include "LightCamsPresets.h"
+#include "LightCamsBuild.h"
 #include "Misc/ScopeExit.h"
 
 namespace LightCamsAdoptionPrivate
@@ -76,12 +76,20 @@ ULightCamsRigAsset* ULightCamsAdoptionSubsystem::GetPlayerRig() const
 
 ULightCamsAdoptionSubsystem::FRow* ULightCamsAdoptionSubsystem::FindRow(const AActor* Target)
 {
-	return Target ? Adopted.FindByPredicate([Target](const FRow& Candidate) { return Candidate.Target.Get() == Target; }) : nullptr;
+	const TSharedRef<FRow>* Found = Target ? Adopted.FindByPredicate([Target](const TSharedRef<FRow>& Candidate) { return Candidate->Target.Get() == Target; }) : nullptr;
+	return Found ? &Found->Get() : nullptr;
+}
+
+TSharedPtr<ULightCamsAdoptionSubsystem::FRow> ULightCamsAdoptionSubsystem::FindShared(const AActor* Target) const
+{
+	const TSharedRef<FRow>* Found = Target ? Adopted.FindByPredicate([Target](const TSharedRef<FRow>& Candidate) { return Candidate->Target.Get() == Target; }) : nullptr;
+	return Found ? TSharedPtr<FRow>(*Found) : nullptr;
 }
 
 const ULightCamsAdoptionSubsystem::FRow* ULightCamsAdoptionSubsystem::FindRow(const AActor* Target) const
 {
-	return Target ? Adopted.FindByPredicate([Target](const FRow& Candidate) { return Candidate.Target.Get() == Target; }) : nullptr;
+	const TSharedRef<FRow>* Found = Target ? Adopted.FindByPredicate([Target](const TSharedRef<FRow>& Candidate) { return Candidate->Target.Get() == Target; }) : nullptr;
+	return Found ? &Found->Get() : nullptr;
 }
 
 ELightCamsAdoptionState ULightCamsAdoptionSubsystem::DesiredState(FRow& Row) const
@@ -163,7 +171,7 @@ ULightCamsComponent* ULightCamsAdoptionSubsystem::Adopt(AActor* Target, ULightCa
 	FRow* Row = FindRow(Target);
 	if (!Row)
 	{
-		Row = &Adopted.AddDefaulted_GetRef();
+		Row = &Adopted.Add_GetRef(MakeShared<FRow>()).Get();
 		Row->Target = Target;
 	}
 	if (Rig)
@@ -171,6 +179,7 @@ ULightCamsComponent* ULightCamsAdoptionSubsystem::Adopt(AActor* Target, ULightCa
 		Row->Rig.Reset(Rig);
 		Row->bMimic = false;
 	}
+	const TSharedPtr<FRow> Keep = FindShared(Target);
 	ULightCamsComponent* Component = Update(*Row, true);
 	if (!Component)
 	{
@@ -208,6 +217,9 @@ ULightCamsComponent* ULightCamsAdoptionSubsystem::Apply(FRow& Row)
 	{
 		return nullptr;
 	}
+	// Registering, activating and deactivating components runs other code's callbacks, which may adopt another actor or
+	// release this one: keep the row alive and stop if it left the table meanwhile.
+	const TSharedPtr<FRow> Keep = FindShared(Target);
 	FRow::FApplied& Applied = Row.Applied;
 	ULightCamsComponent* Component = Applied.Component.IsValid() ? Applied.Component.Get() : Target->FindComponentByClass<ULightCamsComponent>();
 	TInlineComponentArray<UCameraComponent*> Cameras(Target);
@@ -278,6 +290,12 @@ ULightCamsComponent* ULightCamsAdoptionSubsystem::Apply(FRow& Row)
 		}
 	}
 	Component->Activate(true);
+	if (Keep && FindRow(Target) != Keep.Get())
+	{
+		UE_LOG(LogLightCams, Log, TEXT("LightCams: %s was released while it was being adopted; its cameras are given back."), *GetNameSafe(Target));
+		GiveBack(Row);
+		return nullptr;
+	}
 	Row.State = ELightCamsAdoptionState::Adopted;
 	UE_LOG(LogLightCams, Log, TEXT("Adopted %s with %s (%s component, %d camera(s) deactivated)."), *GetNameSafe(Target),
 		*GetNameSafe(Component->GetRig()), Applied.bAdded ? TEXT("added") : TEXT("existing"), Applied.Replaced.Num());
@@ -335,7 +353,7 @@ void ULightCamsAdoptionSubsystem::HandleCameraActivated(UActorComponent* Activat
 {
 	UCameraComponent* Camera = Cast<UCameraComponent>(Activated);
 	AActor* Owner = Camera ? Camera->GetOwner() : nullptr;
-	FRow* Row = bRestoring ? nullptr : FindRow(Owner);
+	const TSharedPtr<FRow> Row = bRestoring ? nullptr : FindShared(Owner);
 	ULightCamsComponent* Component = Row && Row->State == ELightCamsAdoptionState::Adopted ? Row->Applied.Component.Get() : nullptr;
 	if (!Component || Camera == Component)
 	{
@@ -394,14 +412,15 @@ void ULightCamsAdoptionSubsystem::GiveBack(FRow& Row)
 bool ULightCamsAdoptionSubsystem::Release(AActor* Target)
 {
 	check(IsInGameThread());
-	const int32 Index = Adopted.IndexOfByPredicate([Target](const FRow& Candidate) { return Candidate.Target.Get() == Target; });
+	const int32 Index = Adopted.IndexOfByPredicate([Target](const TSharedRef<FRow>& Candidate) { return Candidate->Target.Get() == Target; });
 	if (Index == INDEX_NONE)
 	{
 		return false;
 	}
-	FRow Row = MoveTemp(Adopted[Index]);
+	// The row object outlives the array slot while an Apply further up the stack still holds it (see Apply).
+	const TSharedRef<FRow> Row = Adopted[Index];
 	Adopted.RemoveAtSwap(Index);
-	GiveBack(Row);
+	GiveBack(*Row);
 	return true;
 }
 
@@ -446,8 +465,9 @@ void ULightCamsAdoptionSubsystem::AdoptPlayers(ULightCamsRigAsset* Rig)
 		bLocalAdoptPlayers = true;
 		LocalPlayerRig = Rig;
 	}
-	for (FRow& Row : Adopted)
+	for (const TSharedRef<FRow>& Shared : Adopted)
 	{
+		FRow& Row = *Shared;
 		if (!Rig) { continue; }
 		Row.Rig.Reset(Rig);
 		Row.bMimic = false;
@@ -467,7 +487,7 @@ void ULightCamsAdoptionSubsystem::ReleaseAll()
 	LocalPlayerRig = nullptr;
 	while (!Adopted.IsEmpty())
 	{
-		AActor* Target = Adopted.Last().Target.Get();
+		AActor* Target = Adopted.Last()->Target.Get();
 		if (!Target || !Release(Target)) { Adopted.Pop(EAllowShrinking::No); }
 	}
 }
@@ -493,7 +513,7 @@ bool ULightCamsAdoptionSubsystem::IsSuspended(const AActor* Target) const
 int32 ULightCamsAdoptionSubsystem::NumAdopted() const
 {
 	int32 Count = 0;
-	for (const FRow& Row : Adopted) { Count += Row.State == ELightCamsAdoptionState::Adopted ? 1 : 0; }
+	for (const TSharedRef<FRow>& Row : Adopted) { Count += Row->State == ELightCamsAdoptionState::Adopted ? 1 : 0; }
 	return Count;
 }
 
@@ -557,8 +577,9 @@ int32 ULightCamsAdoptionSubsystem::WarnStalledViews(uint64 FrameCounter)
 {
 	UWorld* World = GetWorld();
 	int32 Warned = 0;
-	for (FRow& Row : Adopted)
+	for (const TSharedRef<FRow>& Shared : Adopted)
 	{
+		FRow& Row = *Shared;
 		const ULightCamsComponent* Component = Row.Applied.Component.Get();
 		const AActor* Target = Row.Target.Get();
 		if (Row.State != ELightCamsAdoptionState::Adopted || Row.bWarnedStalled || !Target || !Component || !Component->IsRegistered()
@@ -597,7 +618,7 @@ void ULightCamsAdoptionSubsystem::ClaimTravelers()
 		{
 			continue;
 		}
-		FRow& Row = Adopted.Add_GetRef(MoveTemp(Travel->Travelers[Index]));
+		FRow& Row = Adopted.Add_GetRef(MakeShared<FRow>(MoveTemp(Travel->Travelers[Index]))).Get();
 		Travel->Travelers.RemoveAtSwap(Index);
 		// The cameras it watches report to this world's subsystem from now on.
 		const TArray<TWeakObjectPtr<UCameraComponent>, TInlineAllocator<2>> Watched = MoveTemp(Row.Applied.Watched);
@@ -616,14 +637,16 @@ void ULightCamsAdoptionSubsystem::Tick(float DeltaTime)
 	Super::Tick(DeltaTime);
 	BindPossession();
 	ClaimTravelers();
-	Adopted.RemoveAllSwap([](const FRow& Row) { return !Row.Target.IsValid(); });
+	Adopted.RemoveAllSwap([](const TSharedRef<FRow>& Row) { return !Row->Target.IsValid(); });
 	if (IsAdoptingPlayers())
 	{
 		AdoptLocalPlayers();
 	}
 	for (int32 Index = 0; Index < Adopted.Num(); ++Index)
 	{
-		FRow& Row = Adopted[Index];
+		// Held for the iteration: a camera callback inside Update may release this row or adopt another actor.
+		const TSharedRef<FRow> Shared = Adopted[Index];
+		FRow& Row = *Shared;
 		// Possession changes the delegate did not report (a controller set without NotifyControllerChanged), suspenders
 		// that are gone.
 		Update(Row, false);
@@ -667,7 +690,7 @@ void ULightCamsAdoptionSubsystem::Deinitialize()
 	ULightCamsAdoptionTravel* Travel = GetTravel();
 	for (int32 Index = Adopted.Num() - 1; Index >= 0; --Index)
 	{
-		FRow& Row = Adopted[Index];
+		FRow& Row = *Adopted[Index];
 		const AActor* Target = Row.Target.Get();
 		if (Travel && Target && Target->GetWorld() && Target->GetWorld() != GetWorld())
 		{
@@ -678,7 +701,8 @@ void ULightCamsAdoptionSubsystem::Deinitialize()
 	}
 	while (!Adopted.IsEmpty())
 	{
-		FRow Row = Adopted.Pop(EAllowShrinking::No);
+		const TSharedRef<FRow> Shared = Adopted.Pop(EAllowShrinking::No);
+		FRow& Row = *Shared;
 		if (Row.Target.IsValid()) { GiveBack(Row); }
 	}
 	if (UGameInstance* GameInstance = BoundGameInstance.Get())

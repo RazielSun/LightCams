@@ -3,7 +3,7 @@
 #include "LightCamsViewControl.h"
 
 #include "GameFramework/Actor.h"
-#include "LightCamsTarget.h"
+#include "LightCamsTypes.h"
 
 namespace LightCamsViewControlPrivate
 {
@@ -50,8 +50,15 @@ bool FLightCamsViewControl::Process(const FInputs& Inputs, float DeltaTime, cons
 {
 	// The player's input is what the manager hands over, before attention or recentering add anything to it.
 	RecordInput(DeltaTime, InOutDeltaRot);
+	// Cancellation and idle read the player's own input, also when bBlockLook drops it below.
+	bPlayerLooked = !InOutDeltaRot.IsNearlyZero(LightCamsViewControlPrivate::InputTolerance);
 	LastFrame = Frame;
 	bProcessed = true;
+	if (Inputs.TopMode && Inputs.TopMode->bBlockLook)
+	{
+		// Recorded above, dropped here: attention and recentering still turn the view as their mode asks.
+		InOutDeltaRot = FRotator::ZeroRotator;
+	}
 	if (FMath::IsFinite(DeltaTime) && DeltaTime > 0.0f && ApplyAttention(Inputs, DeltaTime, ViewRotation, InOutDeltaRot))
 	{
 		RecenterWait = 0.0f;
@@ -91,8 +98,9 @@ bool FLightCamsViewControl::ApplyAttention(const FInputs& Inputs, float DeltaTim
 	{
 		return false;
 	}
-	// The player looking around always wins: attention is a suggestion, never a lock.
-	if (!InOutDeltaRot.IsNearlyZero(LightCamsViewControlPrivate::InputTolerance))
+	// The player looking around always wins: attention is a suggestion, never a lock. With no speed and no time it
+	// could never end.
+	if (bPlayerLooked || (Attention.Speed <= 0.0f && !Attention.bTimed))
 	{
 		Attention = FAttention();
 		return false;
@@ -146,7 +154,7 @@ bool FLightCamsViewControl::ApplyRecenter(const FInputs& Inputs, float DeltaTime
 		return false;
 	}
 	const FLightCamsRecenter& Recenter = Top->Recenter;
-	if (!InOutDeltaRot.IsNearlyZero(LightCamsViewControlPrivate::InputTolerance))
+	if (bPlayerLooked)
 	{
 		RecenterWait = 0.0f;
 		return false;

@@ -4,89 +4,42 @@
 #if WITH_AUTOMATION_TESTS
 #include "CQTest.h"
 #include "GameFramework/Character.h"
-#include "LightCamsPresets.h"
-#include "LightCamsSolverCollision.h"
+#include "LightCamsBuild.h"
+#include "LightCamsStages.h"
+#include "Support/LightCamsBoxSweeper.h"
 #include "Support/LightCamsStageFixture.h"
 
 namespace FLightCamsCollisionJitterSpecPrivate
 {
 	constexpr float Step = 1.0f / 60.0f;
 
-	/** Boxes standing on the XY plane, endless in Z: exact sphere sweeps against their rounded outline. */
-	class FBoxSweeper final : public ILightCamsSweeper
-	{
-	public:
-		TArray<FBox2D> Boxes;
+	using LightCamsTest::FBoxSweeper;
 
-		virtual bool Sweep(const FLightCamsSweepRequest& Request, FLightCamsSweepHit& OutHit) override
-		{
-			const FVector2D Start(Request.Start);
-			const FVector2D Delta = FVector2D(Request.End) - Start;
-			double Best = TNumericLimits<double>::Max();
-			for (const FBox2D& Box : Boxes) { Best = FMath::Min(Best, Hit(Box, Start, Delta, Request.Radius)); }
-			if (Best > 1.0) return false;
-			OutHit.Time = static_cast<float>(Best);
-			OutHit.Location = FMath::Lerp(Request.Start, Request.End, Best);
-			return true;
-		}
-
-	private:
-		/** First time in [0, 1] a circle of Radius moving by Delta from Start touches Box; above 1 when it never does. */
-		static double Hit(const FBox2D& Box, const FVector2D& Start, const FVector2D& Delta, double Radius)
-		{
-			const FVector2D Clamped(FMath::Clamp(Start.X, Box.Min.X, Box.Max.X), FMath::Clamp(Start.Y, Box.Min.Y, Box.Max.Y));
-			if (FVector2D::DistSquared(Clamped, Start) <= Radius * Radius) return 0.0;
-			double Best = 2.0;
-			// The box grown along one axis at a time, then the four corner circles: together its rounded outline.
-			for (int32 Axis = 0; Axis < 2; ++Axis)
-			{
-				FVector2D Min = Box.Min, Max = Box.Max;
-				Min[Axis] -= Radius;
-				Max[Axis] += Radius;
-				Best = FMath::Min(Best, Slab(Min, Max, Start, Delta));
-			}
-			for (const FVector2D& Corner : { Box.Min, Box.Max, FVector2D(Box.Min.X, Box.Max.Y), FVector2D(Box.Max.X, Box.Min.Y) })
-			{
-				const FVector2D Offset = Start - Corner;
-				const double A = Delta.SizeSquared();
-				const double B = 2.0 * FVector2D::DotProduct(Offset, Delta);
-				const double C = Offset.SizeSquared() - Radius * Radius;
-				const double Disc = B * B - 4.0 * A * C;
-				if (A <= 0.0 || Disc < 0.0) continue;
-				const double T = (-B - FMath::Sqrt(Disc)) / (2.0 * A);
-				if (T >= 0.0 && T <= 1.0) Best = FMath::Min(Best, T);
-			}
-			return Best;
-		}
-
-		static double Slab(const FVector2D& Min, const FVector2D& Max, const FVector2D& Start, const FVector2D& Delta)
-		{
-			double Enter = 0.0, Leave = 1.0;
-			for (int32 Axis = 0; Axis < 2; ++Axis)
-			{
-				if (FMath::IsNearlyZero(Delta[Axis]))
-				{
-					if (Start[Axis] < Min[Axis] || Start[Axis] > Max[Axis]) return 2.0;
-					continue;
-				}
-				double A = (Min[Axis] - Start[Axis]) / Delta[Axis];
-				double B = (Max[Axis] - Start[Axis]) / Delta[Axis];
-				if (A > B) Swap(A, B);
-				Enter = FMath::Max(Enter, A);
-				Leave = FMath::Min(Leave, B);
-				if (Enter > Leave) return 2.0;
-			}
-			return Enter;
-		}
-	};
-
-	/** The DA_LC_TP_Rig collision: main ray plus two side probes every other frame, steering 25/10, spring 12. */
+	/** A third-person rig's collision: main ray plus two side probes every other frame, steering 25/10, spring 12. */
 	FLightCamsSolver_Collision ThirdPersonSolver()
 	{
 		ULightCamsRigAsset* Rig = NewObject<ULightCamsRigAsset>();
 		LightCamsPresets::Collision(*Rig);
 		LightCamsPresets::CollisionFeel(*Rig, 25.0f, 10.0f, 12.0f);
 		return Rig->Solvers[0].Get<FLightCamsSolver_Collision>();
+	}
+
+	/** The same steering on the arm model, with a cover shooter's numbers. */
+	FLightCamsSolver_Collision ArmSolver()
+	{
+		FLightCamsSolver_Collision Solver = ThirdPersonSolver();
+		Solver.Model = ELightCamsCollisionModel::Arm;
+		Solver.CastRadius = 14.0f;
+		Solver.HalfLifeIn = 0.08f;
+		Solver.HalfLifeOut = 0.25f;
+		Solver.FeelerHorizon = 0.4f;
+		return Solver;
+	}
+
+	/** Every test runs on both collision models while they live side by side. */
+	TArray<TPair<const TCHAR*, FLightCamsSolver_Collision>> Models()
+	{
+		return { { TEXT("share"), ThirdPersonSolver() }, { TEXT("arm"), ArmSolver() } };
 	}
 
 	struct FWallScene
@@ -289,57 +242,63 @@ TEST_CLASS_WITH_FLAGS(FLightCamsCollisionJitterSpec, "LightCams.Collision.Jitter
 {
 	TEST_METHOD(StillCameraNeverMovesNearWalls)
 	{
-		FFixture Fixture(ThirdPersonSolver());
-		for (const FWallScene& Scene : Scenes(Fixture.Center()))
+		for (const TPair<const TCHAR*, FLightCamsSolver_Collision>& Model : Models())
 		{
-			Fixture.Sweeper.Boxes = Scene.Boxes;
-			for (float Yaw = 0.0f; Yaw < 360.0f; Yaw += 5.0f)
+			FFixture Fixture(Model.Value);
+			for (const FWallScene& Scene : Scenes(Fixture.Center()))
 			{
-				const FRunStats Stats = Fixture.RunStill(Yaw);
-				ASSERT_THAT(IsTrue(Stats.Travel <= 1.0 && Stats.Reversals == 0, *FString::Printf(
-					TEXT("%s yaw %.0f: travel %.2f cm/s, jump %.2f, steer reversals %d"), Scene.Name, Yaw, Stats.Travel, Stats.MaxJump, Stats.Reversals)));
+				Fixture.Sweeper.Boxes = Scene.Boxes;
+				for (float Yaw = 0.0f; Yaw < 360.0f; Yaw += 5.0f)
+				{
+					const FRunStats Stats = Fixture.RunStill(Yaw);
+					ASSERT_THAT(IsTrue(Stats.Travel <= 1.0 && Stats.Reversals == 0, *FString::Printf(
+						TEXT("%s, %s yaw %.0f: travel %.2f cm/s, jump %.2f, steer reversals %d"), Model.Key, Scene.Name, Yaw, Stats.Travel, Stats.MaxJump, Stats.Reversals)));
+				}
 			}
 		}
 	}
 
 	/**
-	 * The shake the DA_LC_TP_Rig showed at edges and uneven curved walls: steering chased its own probes, turned the
+	 * The shake a third-person rig showed at edges and uneven curved walls: steering chased its own probes, turned the
 	 * view against the player's turn and flipped every few frames. A player turning or walking must never see that.
 	 */
 	TEST_METHOD(TurningAndWalkingNeverFightTheInputNorFlip)
 	{
-		FFixture Fixture(ThirdPersonSolver());
-		struct FCase { const TCHAR* Name; float Rate; FVector Velocity; int32 MaxFlips; };
-		const FCase Cases[] = {
-			{ TEXT("turn +40"), 40.0f, FVector::ZeroVector, 0 },
-			{ TEXT("turn -40"), -40.0f, FVector::ZeroVector, 0 },
-			{ TEXT("turn +120"), 120.0f, FVector::ZeroVector, 0 },
-			// Walking without input may start and end a turn: one start and one return per pass.
-			{ TEXT("walk 300"), 0.0f, FVector(300.0, 0.0, 0.0), 2 },
-			{ TEXT("walk 300 turn +20"), 20.0f, FVector(300.0, 0.0, 0.0), 0 },
-		};
-		for (const FWallScene& Scene : Scenes(Fixture.Center()))
+		for (const TPair<const TCHAR*, FLightCamsSolver_Collision>& Model : Models())
 		{
-			Fixture.Sweeper.Boxes = Scene.Boxes;
-			for (const FCase& Case : Cases)
+			FFixture Fixture(Model.Value);
+			struct FCase { const TCHAR* Name; float Rate; FVector Velocity; int32 MaxFlips; };
+			const FCase Cases[] = {
+				{ TEXT("turn +40"), 40.0f, FVector::ZeroVector, 0 },
+				{ TEXT("turn -40"), -40.0f, FVector::ZeroVector, 0 },
+				{ TEXT("turn +120"), 120.0f, FVector::ZeroVector, 0 },
+				// Walking without input may start and end a turn: one start and one return per pass.
+				{ TEXT("walk 300"), 0.0f, FVector(300.0, 0.0, 0.0), 2 },
+				{ TEXT("walk 300 turn +20"), 20.0f, FVector(300.0, 0.0, 0.0), 0 },
+			};
+			for (const FWallScene& Scene : Scenes(Fixture.Center()))
 			{
-				FTurnStats Sum;
-				for (float From = 0.0f; From < 360.0f; From += 30.0f)
+				Fixture.Sweeper.Boxes = Scene.Boxes;
+				for (const FCase& Case : Cases)
 				{
-					const FTurnStats Stats = Fixture.RunTurn(From, Case.Rate, 4.0f, Case.Velocity);
-					if (Stats.Against > 0 || Stats.Flips > Case.MaxFlips)
+					FTurnStats Sum;
+					for (float From = 0.0f; From < 360.0f; From += 30.0f)
 					{
-						TArray<FString> Trace;
-						Fixture.RunTurn(From, Case.Rate, 4.0f, Case.Velocity, &Trace);
-						for (const FString& Line : Trace) { UE_LOG(LogTemp, Display, TEXT("LCTRACE %s"), *Line); }
+						const FTurnStats Stats = Fixture.RunTurn(From, Case.Rate, 4.0f, Case.Velocity);
+						if (Stats.Against > 0 || Stats.Flips > Case.MaxFlips)
+						{
+							TArray<FString> Trace;
+							Fixture.RunTurn(From, Case.Rate, 4.0f, Case.Velocity, &Trace);
+							for (const FString& Line : Trace) { UE_LOG(LogTemp, Display, TEXT("LCTRACE %s"), *Line); }
+						}
+						ASSERT_THAT(IsTrue(Stats.Against == 0 && Stats.Flips <= Case.MaxFlips, *FString::Printf(
+							TEXT("%s, %s, %s from %.0f: %d frames against the input, %d flips (trace in the log, LCTRACE)"),
+							Model.Key, Scene.Name, Case.Name, From, Stats.Against, Stats.Flips)));
+						Sum.Pops += Stats.Pops;
+						Sum.MaxAccel = FMath::Max(Sum.MaxAccel, Stats.MaxAccel);
 					}
-					ASSERT_THAT(IsTrue(Stats.Against == 0 && Stats.Flips <= Case.MaxFlips, *FString::Printf(
-						TEXT("%s, %s from %.0f: %d frames against the input, %d flips (trace in the log, LCTRACE)"),
-						Scene.Name, Case.Name, From, Stats.Against, Stats.Flips)));
-					Sum.Pops += Stats.Pops;
-					Sum.MaxAccel = FMath::Max(Sum.MaxAccel, Stats.MaxAccel);
+					UE_LOG(LogTemp, Display, TEXT("LightCams.Collision.Jitter %-5s %-26s %-18s pops %4d max jerk %6.2f cm"), Model.Key, Scene.Name, Case.Name, Sum.Pops, Sum.MaxAccel);
 				}
-				UE_LOG(LogTemp, Display, TEXT("LightCams.Collision.Jitter %-26s %-18s pops %4d max jerk %6.2f cm"), Scene.Name, Case.Name, Sum.Pops, Sum.MaxAccel);
 			}
 		}
 	}
@@ -350,25 +309,28 @@ TEST_CLASS_WITH_FLAGS(FLightCamsCollisionJitterSpec, "LightCams.Collision.Jitter
 	 */
 	TEST_METHOD(PausesBetweenTurnsNeverPullTheViewBack)
 	{
-		FFixture Fixture(ThirdPersonSolver());
-		const float Pulse = Fixture.Solver.SteerInputCooldown * 0.4f;
-		for (const FWallScene& Scene : Scenes(Fixture.Center()))
+		for (const TPair<const TCHAR*, FLightCamsSolver_Collision>& Model : Models())
 		{
-			Fixture.Sweeper.Boxes = Scene.Boxes;
-			for (const float Rate : { 60.0f, -60.0f })
+			FFixture Fixture(Model.Value);
+			const float Pulse = Fixture.Solver.SteerInputCooldown * 0.4f;
+			for (const FWallScene& Scene : Scenes(Fixture.Center()))
 			{
-				for (float From = 0.0f; From < 360.0f; From += 30.0f)
+				Fixture.Sweeper.Boxes = Scene.Boxes;
+				for (const float Rate : { 60.0f, -60.0f })
 				{
-					const FTurnStats Stats = Fixture.RunTurn(From, Rate, 6.0f, FVector::ZeroVector, nullptr, Pulse);
-					if (Stats.PulledBack > 0 || Stats.Against > 0)
+					for (float From = 0.0f; From < 360.0f; From += 30.0f)
 					{
-						TArray<FString> Trace;
-						Fixture.RunTurn(From, Rate, 6.0f, FVector::ZeroVector, &Trace, Pulse);
-						for (const FString& Line : Trace) { UE_LOG(LogTemp, Display, TEXT("LCTRACE %s"), *Line); }
+						const FTurnStats Stats = Fixture.RunTurn(From, Rate, 6.0f, FVector::ZeroVector, nullptr, Pulse);
+						if (Stats.PulledBack > 0 || Stats.Against > 0)
+						{
+							TArray<FString> Trace;
+							Fixture.RunTurn(From, Rate, 6.0f, FVector::ZeroVector, &Trace, Pulse);
+							for (const FString& Line : Trace) { UE_LOG(LogTemp, Display, TEXT("LCTRACE %s"), *Line); }
+						}
+						ASSERT_THAT(IsTrue(Stats.PulledBack == 0 && Stats.Against == 0, *FString::Printf(
+							TEXT("%s, %s, rate %.0f from %.0f: pulled back %d frames (%.1f deg), %d frames against the input (trace in the log, LCTRACE)"),
+							Model.Key, Scene.Name, Rate, From, Stats.PulledBack, Stats.PulledBackDegrees, Stats.Against)));
 					}
-					ASSERT_THAT(IsTrue(Stats.PulledBack == 0 && Stats.Against == 0, *FString::Printf(
-						TEXT("%s, rate %.0f from %.0f: pulled back %d frames (%.1f deg), %d frames against the input (trace in the log, LCTRACE)"),
-						Scene.Name, Rate, From, Stats.PulledBack, Stats.PulledBackDegrees, Stats.Against)));
 				}
 			}
 		}

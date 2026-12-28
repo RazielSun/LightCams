@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Aleksandr Kardakov. Licensed under the MIT License. See LICENSE.
 
-// Risk round 2026-11-17: rotation source without a controller (R8), non-finite poses (R23), kicks over the pole,
+// Robustness: rotation source without a controller, non-finite poses, kicks over the pole,
 // game pitch limits, one recenter per frame, the aim view point without kicks, the Lag preset's trail bound.
 
 #include "Misc/AutomationTest.h"
@@ -10,11 +10,9 @@
 #include "Components/ActorTestSpawner.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
-#include "LightCamsAdditives.h"
-#include "LightCamsPitchModifier.h"
-#include "LightCamsPresets.h"
-#include "LightCamsStagePivot.h"
-#include "LightCamsStagePivotDamping.h"
+#include "LightCamsStages.h"
+#include "LightCamsPlayerCameraManager.h"
+#include "LightCamsBuild.h"
 #include "Support/LightCamsTestHelpers.h"
 #include <limits>
 
@@ -83,7 +81,7 @@ using namespace FLightCamsRobustnessSpecPrivate;
 TEST_CLASS_WITH_FLAGS(FLightCamsRobustnessSpec, "LightCams.Robustness",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 {
-	/** R8: without a controller the view follows the pawn's aim, and kicks never feed back into it. */
+	/** Without a controller the view follows the pawn's aim, and kicks never feed back into it. */
 	TEST_METHOD(AnUncontrolledPawnsViewFollowsItsAimAndKicksDoNotAccumulate)
 	{
 		FUncontrolled Fixture;
@@ -101,7 +99,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsRobustnessSpec, "LightCams.Robustness",
 		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(View.Rotation.Yaw, 70.0, 0.1), TEXT("the view does not follow the pawn's aim")));
 	}
 
-	/** R8: a rig on an actor that is no pawn reads the rotation it is given, else the one it started with. */
+	/** A rig on an actor that is no pawn reads the rotation it is given, else the one it started with. */
 	TEST_METHOD(AnOwnerlessRigReadsItsExplicitRotationSource)
 	{
 		FActorTestSpawner Spawner;
@@ -127,7 +125,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsRobustnessSpec, "LightCams.Robustness",
 		Component.FinishPlay();
 	}
 
-	/** R23: a target that reports a non-finite place for one frame is skipped with one warning; the lag is not poisoned. */
+	/** A target that reports a non-finite place for one frame is skipped with one warning; the lag is not poisoned. */
 	TEST_METHOD(ATargetThatGoesNonFiniteOnceDoesNotFreezeTheCamera)
 	{
 		FActorTestSpawner Spawner;
@@ -148,7 +146,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsRobustnessSpec, "LightCams.Robustness",
 		ASSERT_THAT(IsTrue(Pose.IsFinite() && Pose.Pivot.Equals(FVector(0.0, 0.0, 100.0), 1.0)));
 	}
 
-	/** R23: a stage that emits a non-finite pose for a frame resets the state behind it; the next frame is whole again. */
+	/** A stage that emits a non-finite pose for a frame resets the state behind it; the next frame is whole again. */
 	TEST_METHOD(ANonFinitePoseResetsTheStateInsteadOfFreezing)
 	{
 		ULightCamsModeAsset* Mode = LightCamsTest::MakeMode(10.0f);
@@ -302,7 +300,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsRobustnessSpec, "LightCams.Robustness",
 		ASSERT_THAT(IsTrue(AngleBetween(Rotation, Base.Rotation) < 0.01, *FString::Printf(TEXT("the aim carries the kick: %s vs %s"), *Rotation.ToString(), *Base.Rotation.ToString())));
 	}
 
-	/** R22: a target that jumps (a teleport), or a camera that made no view for a while (a cutscene), restarts the lag. */
+	/** A target that jumps (a teleport), or a camera that made no view for a while (a cutscene), restarts the lag. */
 	TEST_METHOD(ATeleportOrAGapInTheViewRestartsTheLag)
 	{
 		const uint64 SavedFrame = GFrameCounter;
@@ -331,7 +329,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsRobustnessSpec, "LightCams.Robustness",
 		ASSERT_THAT(IsTrue(Walking > 1.0, TEXT("an ordinary step no longer lags")));
 	}
 
-	/** LCR-10: a fast target over a long frame (a car through a hitch) is not a teleport: the lag keeps going. */
+	/** A fast target over a long frame (a car through a hitch) is not a teleport: the lag keeps going. */
 	TEST_METHOD(AFastTargetThroughAHitchIsNotATeleport)
 	{
 		const uint64 SavedFrame = GFrameCounter;
@@ -353,7 +351,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsRobustnessSpec, "LightCams.Robustness",
 		GFrameCounter = SavedFrame;
 		ASSERT_THAT(IsTrue(AfterHitch > 1.0, *FString::Printf(TEXT("the lag restarted at the target (%.1f cm) as after a teleport"), AfterHitch)));
 	}
-	/** R22: ResetCamera restarts the lag at the target on the next view, whatever the distance. */
+	/** ResetCamera restarts the lag at the target on the next view, whatever the distance. */
 	TEST_METHOD(ResetCameraRestartsTheLagAtTheTarget)
 	{
 		FUncontrolled Fixture(2.0f);

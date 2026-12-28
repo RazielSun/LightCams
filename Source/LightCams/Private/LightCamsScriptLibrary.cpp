@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Aleksandr Kardakov. Licensed under the MIT License. See LICENSE.
 
-#include "LightCamsScriptLibrary.h"
+#include "LightCamsBuild.h"
 
 #include "LightCamsLog.h"
 #include "Misc/OutputDeviceNull.h"

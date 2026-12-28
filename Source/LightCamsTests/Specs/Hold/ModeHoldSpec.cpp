@@ -15,12 +15,13 @@ namespace FLightCamsModeHoldSpecPrivate
 		ULightCamsModeAsset* Default = LightCamsTest::MakeMode(0.0f);
 		ULightCamsModeAsset* Held = LightCamsTest::MakeMode(10.0f);
 		UObject* Requester = NewObject<ULightCamsTestObject>();
+		ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(Default, { Held });
 
 		FFixture()
 		{
 			Held->MinActiveTime = 0.45f;
 			Held->MarkModified();
-			Runtime.SetRig(LightCamsTest::MakeRig(Default));
+			Runtime.SetRig(Rig);
 			Evaluate();
 			Runtime.GetResolver().Request(Requester, Held, 5);
 			Evaluate();
@@ -59,6 +60,8 @@ TEST_CLASS_WITH_FLAGS(FLightCamsModeHoldSpec, "LightCams.Hold",
 	{
 		FFixture Fixture;
 		ULightCamsModeAsset* Other = LightCamsTest::MakeMode(20.0f);
+		Fixture.Rig->Modes.Add(Other);
+		Fixture.Rig->MarkModified();
 		UObject* Rival = NewObject<ULightCamsTestObject>();
 		Fixture.Runtime.GetResolver().Request(Rival, Other, 5);
 		Fixture.Evaluate();
@@ -89,7 +92,7 @@ TEST_CLASS_WITH_FLAGS(FLightCamsModeHoldSpec, "LightCams.Hold",
 		FLightCamsRuntime Runtime;
 		ULightCamsModeAsset* Base = LightCamsTest::MakeMode(0.0f);
 		ULightCamsModeAsset* Blended = LightCamsTest::MakeMode(10.0f, 1.0f);
-		Runtime.SetRig(LightCamsTest::MakeRig(Base));
+		Runtime.SetRig(LightCamsTest::MakeRig(Base, { Blended }));
 		FLightCamsPose Pose;
 		Runtime.Evaluate(LightCamsTest::Context(Step), nullptr, Pose);
 		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(Runtime.GetModeWeight(Base), 1.0f)));

@@ -14,13 +14,9 @@ public class LightCamsTests : ModuleRules
 		// Specs include their shared helpers as "Support/<Header>.h".
 		PrivateIncludePaths.Add(System.IO.Path.Combine(ModuleDirectory, "Specs"));
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "AssetRegistry", "Core", "CoreUObject", "Engine", "EngineSettings", "GameplayTags", "Json", "LightCams", "CQTest" });
-
-		// The LightCams.Net specs play listen and dedicated servers through CQTest's PIE network component, which needs
-		// the editor and replicates through Iris in its header templates.
-		if (Target.bBuildEditor)
-		{
-			PrivateDependencyModuleNames.AddRange(new string[] { "UnrealEd", "IrisCore" });
-		}
+		// An Editor module: the specs run in the editor only, so no game target compiles them or needs CQTest.
+		// UnrealEd and IrisCore: the LightCams.Net specs play listen and dedicated servers through CQTest's PIE network
+		// component, which replicates through Iris in its header templates.
+		PrivateDependencyModuleNames.AddRange(new string[] { "AssetRegistry", "Core", "CoreUObject", "Engine", "EngineSettings", "GameplayTags", "Json", "LightCams", "CQTest", "UnrealEd", "IrisCore" });
 	}
 }

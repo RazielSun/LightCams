@@ -43,8 +43,8 @@ TEST_CLASS_WITH_FLAGS(FLightCamsConsoleSpec, "LightCams.Console",
 		ULightCamsModeAsset* Forced = NewObject<ULightCamsModeAsset>(GetTransientPackage(), TEXT("LightCamsConsoleUniqueMode"));
 		Forced->ModeTag = TAG_LightCams_Param_AimAlpha;
 		Forced->Stages.Add(TInstancedStruct<FLightCamsStage>::Make<FLightCamsTestStage>());
-		ULightCamsTestComponent* First = Component(FirstSpawner, LightCamsTest::MakeRig(Default));
-		ULightCamsTestComponent* Second = Component(SecondSpawner, LightCamsTest::MakeRig(Default));
+		ULightCamsTestComponent* First = Component(FirstSpawner, LightCamsTest::MakeRig(Default, { Forced }));
+		ULightCamsTestComponent* Second = Component(SecondSpawner, LightCamsTest::MakeRig(Default, { Forced }));
 		FMinimalViewInfo View;
 		First->EvaluateView(0.0f, View);
 		Second->EvaluateView(0.0f, View);

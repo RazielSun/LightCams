@@ -1,0 +1,18 @@
+# The checks that need no engine. Tools/check_plugin.py builds the plugin and runs its Unreal tests; it needs an engine.
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  plugin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: Tools/lc_provenance_check.sh
+      - run: Tools/lc_header_check.sh

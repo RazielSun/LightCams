@@ -1,0 +1,24 @@
+{
+  "out": "/Game/LightCams/ThirdPerson",
+  "modes": [
+    {"name": "DA_TP_Explore", "preset": "orbit", "tag": "LightCams.Mode.Explore",
+     "params": {"distance": 350, "height": 40, "shoulder": 45, "fov": 85, "lag_speed": 12,
+                "pitch_distance": [[-60, 220], [0, 350], [60, 450]]},
+     "mode": {"blend_in": 0.3, "blend_function": "EASE_OUT", "pitch_min": -70, "pitch_max": 70}},
+    {"name": "DA_TP_Aim", "preset": "orbit", "tag": "LightCams.Mode.Aim",
+     "params": {"distance": 160, "height": 55, "shoulder": 60, "fov": 65},
+     "mode": {"blend_in": 0.2, "blend_function": "EASE_OUT", "pitch_min": -70, "pitch_max": 70}},
+    {"name": "DA_TP_Level", "preset": "fixed", "tag": "LightCams.Mode.Fixed",
+     "params": {"fov": 70, "follow_weight": 0.6},
+     "mode": {"blend_in": 0.6, "blend_function": "EASE_IN_OUT"}}
+  ],
+  "rigs": [
+    {"name": "DA_TP_Rig", "default": "DA_TP_Explore", "collision": true, "additives": true,
+     "collision_feel": {"steer_yaw": 20, "steer_pitch": 8, "spring": 10},
+     "transitions": [
+       {"from": "DA_TP_Explore", "to": "DA_TP_Aim", "time": 0.15, "function": "EASE_OUT", "space": "AIM_POINT"},
+       {"from": "DA_TP_Aim", "to": "DA_TP_Explore", "time": 0.3, "function": "EASE_IN_OUT", "space": "AIM_POINT"},
+       {"from": null, "to": "DA_TP_Level", "time": 0.6, "function": "EASE_IN_OUT"}
+     ]}
+  ]
+}

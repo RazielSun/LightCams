@@ -5,9 +5,8 @@
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "CQTest.h"
 #include "LightCamsLog.h"
-#include "LightCamsPresets.h"
-#include "LightCamsStageDrive.h"
-#include "LightCamsStagePivot.h"
+#include "LightCamsBuild.h"
+#include "LightCamsStages.h"
 #include "Support/LightCamsTestHelpers.h"
 
 namespace FLightCamsPhaseSpecPrivate

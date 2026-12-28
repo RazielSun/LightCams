@@ -7,7 +7,7 @@
 #include "LightCamsComponent.h"
 #include "LightCamsPlayerCameraManager.h"
 #include "LightCamsRuntime.h"
-#include "LightCamsTarget.h"
+#include "LightCamsTypes.h"
 #include <limits>
 #include "LightCamsTestTypes.generated.h"
 
@@ -141,6 +141,25 @@ struct FLightCamsTestStage : public FLightCamsStage
 		InOutPose.Pivot = bEmitNaN ? FVector(std::numeric_limits<double>::quiet_NaN()) : FVector(X, 0.0, 0.0);
 		InOutPose.Rotation = FRotator::ZeroRotator;
 		InOutPose.FOV = 90.0f;
+	}
+};
+
+/** A stateless stage that writes one fixed pose: a place, a view and a field of view. */
+USTRUCT()
+struct FLightCamsTestPoseStage : public FLightCamsStage
+{
+	GENERATED_BODY()
+
+	FVector Location = FVector::ZeroVector;
+	FRotator Rotation = FRotator::ZeroRotator;
+	float FOV = 90.0f;
+
+	virtual void Evaluate(const FLightCamsContext& Context, void* State, FLightCamsPose& InOutPose) const override
+	{
+		InOutPose.Location = Location;
+		InOutPose.Pivot = Location;
+		InOutPose.Rotation = Rotation;
+		InOutPose.FOV = FOV;
 	}
 };
 

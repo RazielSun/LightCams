@@ -8,7 +8,6 @@
 #include "LightCamsTypes.h"
 #include "LightCamsNodes.h"
 #include "LightCamsAssets.h"
-#include "LightCamsTarget.h"
 
 class FReferenceCollector;
 class UObject;
@@ -113,7 +112,10 @@ public:
 	void Clear(UObject* Requester);
 	void ClearAll();
 	void Prune();
-	/** The winning request's mode, else the rig default, else Fallback. OutPriority gets the winner's, MIN_int32 for a default. */
+	/**
+	 * The winning request's mode, else the rig default, else Fallback. With a rig only requests for its own modes
+	 * (ULightCamsRigAsset::HasMode) take part. OutPriority gets the winner's, MIN_int32 for a default.
+	 */
 	ULightCamsModeAsset* Resolve(ULightCamsRigAsset* Rig, ULightCamsModeAsset* Fallback, int32* OutPriority = nullptr);
 	/** Resolve with the winning request's anchor. */
 	FLightCamsResolved ResolveRequest(ULightCamsRigAsset* Rig, ULightCamsModeAsset* Fallback);
@@ -134,7 +136,7 @@ private:
 		bool bAnchored = false;
 	};
 
-	FRow* FindWinner();
+	FRow* FindWinner(const ULightCamsRigAsset* Rig);
 
 	TArray<FRow, TInlineAllocator<8>> Rows;
 	uint64 NextSerial = 0;
@@ -158,36 +160,6 @@ struct LIGHTCAMS_API FLightCamsLiveEntry
 	void SetAlpha(float NewAlpha);
 	/** Sets the weight and the progress that produces it, as when a lower mode is pushed back on top. */
 	void SetWeight(float NewWeight);
-};
-
-struct LIGHTCAMS_API FLightCamsMemoryProbe
-{
-	int32 ModeArenaBytes = 0;
-	int32 RigArenaBytes = 0;
-	int32 CachedModeNum = 0;
-	int32 CachedModeCapacity = 0;
-	int32 LiveNum = 0;
-	int32 LiveCapacity = 0;
-	int32 RequestNum = 0;
-	int32 RequestCapacity = 0;
-};
-
-struct LIGHTCAMS_API FLightCamsPitchLimits
-{
-	float Min = -89.0f;
-	float Max = 89.0f;
-
-	bool operator==(const FLightCamsPitchLimits& Other) const { return Min == Other.Min && Max == Other.Max; }
-};
-
-struct LIGHTCAMS_API FLightCamsRuntimeCounters
-{
-	uint64 Evaluations = 0;
-	uint64 StageEvaluations = 0;
-	uint64 SolverEvaluations = 0;
-	uint64 AdditiveEvaluations = 0;
-	/** Times the layouts were checked against edited assets (RefreshLayouts). */
-	uint64 LayoutRefreshes = 0;
 };
 
 class LIGHTCAMS_API FLightCamsRuntime
@@ -240,7 +212,8 @@ public:
 	bool TryGetTopAnchor(const USceneComponent*& OutAnchor) const;
 
 private:
-	struct FCache
+	/** The state of one mode this camera pushed, kept until SetRig: the rig's modes bound how many there are. */
+	struct FModeState
 	{
 		TObjectPtr<ULightCamsModeAsset> Mode = nullptr;
 		FLightCamsLayoutKey Key;
@@ -250,14 +223,36 @@ private:
 
 	TObjectPtr<ULightCamsRigAsset> Rig = nullptr;
 	FLightCamsResolver Resolver;
-	TArray<FCache, TInlineAllocator<8>> Cache;
+	TArray<FModeState, TInlineAllocator<8>> States;
 	TArray<FLightCamsLiveEntry, TInlineAllocator<8>> Live;
+	/** Bumped by every push that changes the top entry; the offset decay captures when it moves. */
+	uint32 PushSerial = 0;
+	/** ELightCamsBlendModel::OffsetDecay: the gap being eased out and the last pose shown before the solvers. */
+	struct FOffsetDecay
+	{
+		FLightCamsPose Shown;
+		bool bHasShown = false;
+		/** The mode shown last frame: on a switch it runs once more, so the gap is taken from where it is now. */
+		TObjectPtr<ULightCamsModeAsset> LastTop = nullptr;
+		uint32 Serial = 0;
+		FVector LocalLocation = FVector::ZeroVector;
+		FVector LocalAim = FVector::ZeroVector;
+		FQuat Rotation = FQuat::Identity;
+		FVector Pivot = FVector::ZeroVector;
+		float FOV = 0.0f;
+		float OrthoWidth = 0.0f;
+		float Progress = 1.0f;
+		float Time = 0.0f;
+		ELightCamsBlendFunction Function = ELightCamsBlendFunction::Linear;
+		float Exponent = 4.0f;
+		ELightCamsBlendSpace Space = ELightCamsBlendSpace::Linear;
+	} Decay;
 	FLightCamsLayoutKey RigKey;
 	FLightCamsStateLayout RigLayout;
 	TArray<int32> RigSolverToSlot;
 	TArray<int32> RigAdditiveToSlot;
 	FLightCamsStateArena RigArena;
-	/** What the layouts were last checked against: the global generation, the rig's dependency key, the cached modes' revisions. */
+	/** What the layouts were last checked against: the global generation, the rig's dependency key, the revisions of the modes it holds state for. */
 	uint64 CheckedEpoch = 0;
 	/** The rig became invalid while in use: its solvers and additives sit out until it is valid again. */
 	bool bRigSuspended = false;
@@ -272,7 +267,6 @@ private:
 	float TopTime = 0.0f;
 	bool bPitchAdvanced = false;
 	bool bHasBasePose = false;
-	bool bWarnedCacheGrowth = false;
 	bool bResetPending = false;
 	/** The solvers sat out the last step (no live mode wanted them): they restart when a mode that wants them comes in. */
 	bool bSolversIdle = false;
@@ -286,8 +280,8 @@ private:
 	/** How much more than its velocity times the step a target may travel before it counts as a teleport. */
 	static constexpr double TeleportSpeedSlack = 1.5;
 
-	FCache* FindOrCreate(ULightCamsModeAsset* Mode);
-	bool BuildModeLayout(FCache& Entry);
+	FModeState* FindOrAddState(ULightCamsModeAsset* Mode);
+	bool BuildModeLayout(FModeState& Entry);
 	void ResetRigState();
 	bool BuildRigLayout();
 	/** Rebuilds the layouts whose asset changed shape, drops modes that became invalid, suspends an invalid rig. */
@@ -297,20 +291,26 @@ private:
 	 * entry point that touches node state calls it first: Evaluate, SendEvent (kicks, trauma) and the reset.
 	 */
 	void EnsureLayoutsCurrent();
-	/** The global generation, the rig's dependency key and the cached modes' revisions, mixed. */
+	/** The global generation, the rig's dependency key and the revisions of the modes it holds state for, mixed. */
 	uint64 ComputeEpoch() const;
-	/** True when a cached mode's or the rig's configs no longer match their layout key (edited without MarkModified). */
+	/** True when a stateful mode's or the rig's configs no longer match their layout key (edited without MarkModified). */
 	bool HasLayoutMismatch() const;
 	bool IsRigUsable() const { return Rig && !bRigSuspended; }
 	void SelectBlend(ULightCamsModeAsset* From, ULightCamsModeAsset* To, FLightCamsLiveEntry& Entry) const;
 	bool Push(ULightCamsModeAsset* Mode);
 	bool RePush(int32 Existing);
 	bool PushFresh(ULightCamsModeAsset* Mode);
-	void ResetModeState(FCache& Entry);
-	void HandOver(const FCache& Outgoing, FCache& Incoming);
+	void ResetModeState(FModeState& Entry);
+	void HandOver(const FModeState& Outgoing, FModeState& Incoming);
 	void AdvanceStack(float DeltaTime);
 	bool BlendStack(const FLightCamsContext& Context, FLightCamsPose& OutPose);
-	void EvaluateMode(const FLightCamsContext& Context, const FLightCamsLiveEntry& LiveEntry, FCache& Entry, FLightCamsPose& Pose);
+	/** ELightCamsBlendModel::OffsetDecay: evaluates the top mode and adds the easing gap. */
+	bool BlendByOffsetDecay(const FLightCamsContext& Context, FLightCamsPose& OutPose);
+	void CaptureOffset(const FLightCamsPose& Top, const FLightCamsLiveEntry& Entry, float AimDistance);
+	/** What the outgoing mode, with its own easing gap, shows this frame; false when it cannot run. */
+	bool ShowOutgoingNow(const FLightCamsContext& Context, float AimDistance, FLightCamsPose& OutShown);
+	void ApplyOffset(FLightCamsPose& InOutPose, float AimDistance) const;
+	void EvaluateMode(const FLightCamsContext& Context, const FLightCamsLiveEntry& LiveEntry, FModeState& Entry, FLightCamsPose& Pose);
 	/** The rig's solvers on the blended pose, each with Context.SolverWeight (see AppliesSolverWeight). */
 	void EvaluateSolvers(const FLightCamsContext& Context, FLightCamsPose& InOutPose);
 	void EvaluateAdditives(const FLightCamsContext& Context, FLightCamsPose& InOutPose);

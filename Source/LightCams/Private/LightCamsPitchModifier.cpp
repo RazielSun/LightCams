@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Aleksandr Kardakov. Licensed under the MIT License. See LICENSE.
 
-#include "LightCamsPitchModifier.h"
+#include "LightCamsPlayerCameraManager.h"
 
 #include "Camera/PlayerCameraManager.h"
 #include "LightCamsComponent.h"

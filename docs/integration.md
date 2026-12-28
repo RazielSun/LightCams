@@ -15,7 +15,7 @@ The player sees both. Gameplay must aim from the base pose only, otherwise recoi
 | Camera manager | `APlayerController::GetPlayerViewPoint` (AI sight, most weapon code) | What aim code does |
 |---|---|---|
 | `ALightCamsPlayerCameraManager` | the base pose: `GetCameraViewPoint` takes the additives out | nothing |
-| the engine's, a template's (`FirstPersonGame`, `ThirdPersonGame`), Lyra's | the view **with** kicks and shakes | reads `ULightCamsComponent::GetAimViewPoint` |
+| the engine's, a template's, any other | the view **with** kicks and shakes | reads `ULightCamsComponent::GetAimViewPoint` |
 
 ```cpp
 // Where a weapon traces from, whatever the camera manager.
@@ -32,20 +32,16 @@ bool GetAim(const APlayerController& Controller, FVector& OutLocation, FRotator&
 
 - An adopted pawn's replaced camera follows the base pose (it is a view follower). Weapon code that traces from that
   camera component, as the First Person template does, is already right.
-- Lyra: `ULyraGameplayAbility_RangedWeapon::GetTargetingTransform` uses `GetPlayerViewPoint` under the Lyra camera
-  manager, so its traces carry the kicks. Replace that call with the helper above (or give the hero
-  `ALightCamsPlayerCameraManager`). LightCams does not patch Lyra: see AGENTS.md (provenance).
-- Specs: `LightCams.Robustness...TheManagersAimViewPointLeavesOutKicks`,
-  `ThirdPersonGame.LightCams...CombatHitShakesTheViewButNotTheAim`,
-  `FirstPersonGame.LightCams...ShooterRecoilKicksTheViewButNotTheAim`.
+- A game whose weapon code takes its traces from `GetPlayerViewPoint` under its own camera manager gets the kicks in
+  its traces. Replace that call with the helper above, or use `ALightCamsPlayerCameraManager`.
+- Spec: `LightCams.Robustness...TheManagersAimViewPointLeavesOutKicks`.
 
 ## Cutscenes and sequences
 
 - **A sequence that cuts to its own camera** (a `CineCameraActor`; camera cut track, `SetViewTargetWithBlend`): do
   nothing. The pawn is not the view target meanwhile, so LightCams makes no view, sweeps nothing and leaves the pitch
   limits to the game. When the view comes back, the camera restarts at its view: no flight from where it was before
-  the cut. Specs: `LightCams.Adoption.Lifecycle...ASequenceCameraHasTheScreenAndTheViewComesBackFresh`,
-  `ThirdPersonGame.LightCams...ASequenceCameraTakesTheScreenAndTheViewComesBack`.
+  the cut. Spec: `LightCams.Adoption.Lifecycle...ASequenceCameraHasTheScreenAndTheViewComesBackFresh`.
 - **A sequence that shows the pawn's own camera** (camera cut bound to the pawn, a shot "through the hero's eyes"):
   the adopted LightCams component would answer for the pawn. Suspend the adoption for the length of the shot:
 
@@ -56,18 +52,21 @@ bool GetAim(const APlayerController& Controller, FVector& OutLocation, FRotator&
   ```
 
   Several systems may suspend one pawn; it adopts again when the last one resumes or is destroyed. Possession changes
-  and `AdoptPlayers` leave a suspended pawn alone. A staging bridge (DirectorLab `camera: sequence`) calls these.
+  and `AdoptPlayers` leave a suspended pawn alone. A staging or sequencing system calls these.
   Spec: `LightCams.Adoption.Lifecycle...ASuspendedPawnShowsItsOwnCameraUntilTheLastResume`.
 - Split screen: a cutscene shown to one player only leaves the other players' LightCams cameras running.
 
 ## Level cameras (hints with a camera point)
 
-`ALightCamsHint` with a `Mode` built by `LightCamsPresets::Fixed` (Pivot, LookAt, Lens; `bSolvers` off) and
-`bAnchorCamera` places the camera at the hint's `CameraPoint`. The point travels with the hint's mode request
-(`RequestMode(Requester, Mode, Priority, Anchor)`): the mode keeps it while it blends out after the player left and
-while its `MinActiveTime` holds it, and overlapping hints each keep their own point. Gameplay that places a camera
-itself does the same with `RequestMode(..., Anchor)`. Two hints that share one mode asset but have different points
-switch points without a blend: give each its own mode for a blend. Specs: `LightCams.Hint...` (LCR-1).
+`ALightCamsHint` with a `ModeTag` (for example `LightCams.Mode.Fixed`) asks the camera's rig for its mode of that tag:
+the default, one in the rig's `Modes`, or a transition row's mode, typically built by `LightCamsPresets::Fixed` (Pivot,
+LookAt, Lens; `bSolvers` off). A rig without that tag gets no request. With `bAnchorCamera` the camera stands at the
+hint's `CameraPoint`. The point travels with the request (`RequestModeByTag(Hint, ModeTag, Priority, CameraPoint)`):
+the mode keeps it while it blends out after the player left and while its `MinActiveTime` holds it, and overlapping
+hints each keep their own point. Gameplay that places a camera itself does the same with
+`RequestMode(Requester, Mode, Priority, Anchor)`. Hints with the same `ModeTag` share one mode and switch points without
+a blend; for a blend, give each hint its own tag (your own tags under `LightCams.Mode.Fixed`) and its own mode in the
+rig. Specs: `LightCams.Hint...`.
 
 ## Players, worlds and travel
 
@@ -76,7 +75,7 @@ switch points without a blend: give each its own mode for a blend. Specs: `Light
 - `AdoptPlayers(Rig)` is the game instance's choice: after `OpenLevel` or a seamless travel the next world adopts its
   local players again, until `ReleaseAll`. An adopted actor that seamless travel carries along keeps its adoption.
   Specs: `LightCams.Adoption.Lifecycle...AdoptingPlayersOutlivesTheWorld`, `...AnActorThatTravelsKeepsItsAdoption`.
-- Hosts that adopt in `BeginPlay` (the `*_LC` pawns of the sample hosts) need none of this.
+- Pawns that adopt themselves in `BeginPlay` need none of this.
 
 ## Editor
 
@@ -92,8 +91,11 @@ LightCams then writes its own pose over it, so head tracking is lost. The plan: 
 `HmdRelative * LightCamsPose`, with the late update set up against the LightCams pose as the tracking origin. It needs
 a headset to verify, so it is not in this release.
 
-## Host specs and AniMantis
+## Optional host specs
 
-The host specs (`<Host>.LightCams.*`, `LightCamsHost.*`) pin which animation the characters run on: AniMantis does
-not auto-adopt them unless the run passes `-LightCamsHostAniMantis` (`LightCamsHostMode.h`). A regression in one
-plugin therefore cannot turn the other's specs red or green.
+`Source/LightCamsTests/Specs/Host` holds `LightCamsHost.Adoption`, a drop-in smoke test of adoption in PIE on a host
+project's own map (`-LightCamsHostMap=<map>`, else the game's default map; `-LightCamsHostRig=<rig>`, else the
+fallback). Its prefix is not `LightCams.`, so the plugin's own runs leave it out; run it by name in your project.
+`LightCamsHostMode.h` pins which animation such host specs run on when the host also has an animation plugin that
+adopts characters (`-LightCamsHostAniMantis` keeps it on), so a change in one plugin cannot turn the other's specs red
+or green.

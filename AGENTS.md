@@ -23,6 +23,9 @@ Build the host project's editor target first (its own build script, or UBT), wit
 | Task | Command |
 |---|---|
 | `LightCams.*` automation tests | `Tools/lc_test.sh [--project <uproject|dir>] [--standalone] [filter]`; extra editor args in `LC_TEST_ARGS` (standalone runs) |
+| Plugin alone in a throwaway project (editor, Development, Shipping, tests) | `python3 Tools/check_plugin.py --engine <engine root>` |
+| Provenance table covers every tracked file | `Tools/lc_provenance_check.sh` |
+| No public header includes an internal one | `Tools/lc_header_check.sh` |
 | Bench comparison after `lc_test.sh LightCams.Perf` | `Tools/lc_perf_compare.sh [--project ...] [--update] [--strict]` |
 | Win64: build the host editor | `powershell -ExecutionPolicy Bypass -File Tools\lc_build_win64.ps1 [-Project <uproject>]` |
 | Win64: tests (same filter and exit codes) | `Tools\lc_test_win64.ps1 [-Project ...] [-Standalone] [filter]`; extra editor args in `LC_TEST_ARGS` |

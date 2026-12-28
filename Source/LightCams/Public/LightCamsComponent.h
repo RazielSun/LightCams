@@ -4,10 +4,9 @@
 
 #include "Camera/CameraComponent.h"
 #include "Engine/StreamableManager.h"
-#include "LightCamsParams.h"
-#include "LightCamsRuntime.h"
-#include "LightCamsViewControl.h"
-#include "LightCamsWorldSweeper.h"
+#include "LightCamsAssets.h"
+#include "LightCamsTypes.h"
+#include "Templates/PimplPtr.h"
 #include "LightCamsComponent.generated.h"
 
 class AController;
@@ -91,10 +90,17 @@ public:
 	/**
 	 * Asks for Mode on behalf of Requester (one request per requester; ClearRequest takes it away). Anchor, when set, is
 	 * the camera point this request's mode reads (LookAt): it stays with the mode while the mode is in the stack, also
-	 * while it blends out or MinActiveTime holds it after the request is cleared.
+	 * while it blends out or MinActiveTime holds it after the request is cleared. Mode must be one of the rig's modes
+	 * (ULightCamsRigAsset::HasMode): another one clears the requester's request and warns once.
 	 */
 	UFUNCTION(BlueprintCallable, Category="LightCams")
 	void RequestMode(UObject* Requester, ULightCamsModeAsset* Mode, int32 Priority, USceneComponent* Anchor = nullptr);
+	/**
+	 * RequestMode with the current rig's mode of this tag (ULightCamsRigAsset::FindMode). Without such a mode the
+	 * requester's earlier request is cleared and this returns false. The mode is resolved now: a later SetRig keeps it.
+	 */
+	UFUNCTION(BlueprintCallable, Category="LightCams")
+	bool RequestModeByTag(UObject* Requester, FGameplayTag ModeTag, int32 Priority, USceneComponent* Anchor = nullptr);
 	UFUNCTION(BlueprintCallable, Category="LightCams")
 	void ClearRequest(UObject* Requester);
 	UFUNCTION(BlueprintCallable, Category="LightCams")
@@ -166,9 +172,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category="LightCams")
 	void StopAttention();
 	UFUNCTION(BlueprintPure, Category="LightCams")
-	bool HasAttention() const { return ViewControl.HasAttention(); }
+	bool HasAttention() const;
 	/** The player's look input as the camera manager last handed it over (unknown without a manager this frame or the last). */
-	FLightCamsLookInput GetLookInput() const { return ViewControl.GetLookInput(GFrameCounter); }
+	FLightCamsLookInput GetLookInput() const;
 	/**
 	 * The scene component LookAt stages place the camera at when the request of their mode carried none (a level
 	 * marker gameplay sets). Prefer the anchor of RequestMode: it lives exactly as long as its mode.
@@ -192,7 +198,7 @@ public:
 	void ResetCamera();
 	/**
 	 * The rotation stages read as control rotation, for a camera no controller turns: a rig on a camera actor, a
-	 * cutscene or DirectorLab staging camera. It wins over the controller while set. Without it, a pawn's camera reads
+	 * cutscene or a staging camera. It wins over the controller while set. Without it, a pawn's camera reads
 	 * its controller's control rotation, else the pawn's replicated aim (GetBaseAimRotation: simulated proxies, dead
 	 * bodies); a camera on any other actor keeps the rotation it had when it first made a view. The camera's own output
 	 * (with kicks and shakes) never feeds back into it.
@@ -239,10 +245,18 @@ public:
 	const ULightCamsRigAsset* GetRig() const;
 	/** The rig assigned by authoring or SetRig, before the invalid-rig fallback; null when none was assigned. */
 	ULightCamsRigAsset* GetConfiguredRig() const { return ConfiguredRig; }
+	/** A rig is set, or a soft rig is authored (possibly still loading): defaults must not replace it. */
+	bool HasAuthoredRig() const { return ConfiguredRig != nullptr || !SoftRig.IsNull(); }
 	/** The mode the live requests resolve to, ignoring the rig default; null when no request is valid. */
 	ULightCamsModeAsset* GetRequestedModeDiagnostic();
-	uint64 GetCollisionQueryCount() const { return WorldSweeper.GetQueryCount(); }
-	void ResetCollisionQueryCount() { WorldSweeper.ResetCounters(); }
+	/**
+	 * Actors this camera's collision goes through until the next call; an empty list clears. For geometry the target
+	 * passes through on purpose (a climb's obstacle): a pivot inside it would pull the camera into the target.
+	 */
+	UFUNCTION(BlueprintCallable, Category="LightCams")
+	void SetCollisionIgnoredActors(const TArray<AActor*>& Actors);
+		uint64 GetCollisionQueryCount() const;
+	void ResetCollisionQueryCount();
 	/** Moves a scene component to the base pose (before additives) after every evaluation, e.g. a replaced camera gameplay still reads. */
 	void AddViewFollower(USceneComponent* Follower);
 	void RemoveViewFollower(USceneComponent* Follower);
@@ -282,12 +296,11 @@ protected:
 	TSoftObjectPtr<ULightCamsRigAsset> SoftRig;
 
 private:
-	FLightCamsRuntime Runtime;
-	FLightCamsParamTable Params;
+	/** Runtime, parameter table, world sweeper and view control: internal to the plugin (Internal/LightCamsComponentCore.h). */
+	TPimplPtr<struct FLightCamsComponentCore> Core;
 	/** The engine frame of the last GetCameraView; a second call in it repeats that view from LastFinalPose. */
 	uint64 LastViewFrame = 0;
 	bool bHasLastView = false;
-	FLightCamsWorldSweeper WorldSweeper;
 	TArray<TWeakObjectPtr<USceneComponent>, TInlineAllocator<2>> ViewFollowers;
 	TWeakObjectPtr<AActor> TargetOverride;
 	/** The camera manager that got a ULightCamsPitchModifier from this component. */
@@ -295,8 +308,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<ULightCamsModeAsset> FallbackMode = nullptr;
 	UPROPERTY(Transient) TObjectPtr<ULightCamsRigAsset> FallbackRig = nullptr;
 	uint64 LastEvaluationFrame = 0;
-	/** Look input, attention and recentering: what the camera manager's view rotation step does with this camera. */
-	FLightCamsViewControl ViewControl;
+	double LastEvaluationRealTime = 0.0;
+	double LastEvaluationUnpausedTime = 0.0;
 	TWeakObjectPtr<USceneComponent> Anchor;
 	/** SetControlRotation's rotation while set. */
 	TOptional<FRotator> ControlRotationOverride;
@@ -311,6 +324,7 @@ private:
 	bool bLastCameraCut = false;
 	bool bEnded = false;
 	bool bWarnedInvalidRig = false;
+	bool bWarnedForeignMode = false;
 
 	TSharedPtr<FStreamableHandle> PendingRigLoad;
 

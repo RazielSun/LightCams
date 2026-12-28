@@ -1,0 +1,21 @@
+name: Feature
+description: A camera behaviour LightCams cannot express yet
+labels: [enhancement]
+body:
+  - type: textarea
+    id: shot
+    attributes:
+      label: The camera you want
+      description: What the player should see, in which situation (aim, cover, vehicle, level camera, ...)
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: What you do today
+      description: The stages you tried, or the workaround in your own code
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Where it would live
+      options: [A new stage, A solver or additive, Blending or transitions, Adoption or integration, Tooling or docs, Not sure]

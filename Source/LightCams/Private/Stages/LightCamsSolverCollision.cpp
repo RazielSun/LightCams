@@ -1,15 +1,17 @@
 // Copyright (c) 2026 Aleksandr Kardakov. Licensed under the MIT License. See LICENSE.
 
-#include "LightCamsSolverCollision.h"
+#include "LightCamsStages.h"
 
+#include "LightCamsCollisionShared.h"
 #include "LightCamsDiagnostics.h"
+#include "LightCamsSpring.h"
 
 #include "Components/CapsuleComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/CameraBlockingVolume.h"
 #include "LightCamsLog.h"
-#include "LightCamsTarget.h"
+#include "LightCamsTypes.h"
 
 namespace LightCamsCollisionPrivate
 {
@@ -23,19 +25,6 @@ namespace LightCamsCollisionPrivate
 	float InterpTo(float Current, float Target, float Time, float DeltaTime)
 	{
 		return Time > DeltaTime ? Current + DeltaTime / Time * (Target - Current) : Target;
-	}
-
-	/** Exact critically damped step of Position toward Target, so the motion does not depend on the frame split. */
-	void SpringTo(float& Position, float& Velocity, float Target, double Omega, double Dt)
-	{
-		double X = Position - Target;
-		double V = Velocity;
-		const double Decay = FMath::Exp(-Omega * Dt);
-		const double Carry = V + Omega * X;
-		X = Decay * (X + Carry * Dt);
-		V = Decay * (V - Omega * Carry * Dt);
-		Position = static_cast<float>(Target + X);
-		Velocity = static_cast<float>(V);
 	}
 
 	/** Which way Probe turns from Base about Axis: -1, 0 or 1. */
@@ -180,18 +169,25 @@ namespace LightCamsCollisionPrivate
 			return false;
 		}
 		OutSafe += (OutSafe - Closest).GetSafeNormal() * PushIn;
+		// The main ray's sphere starts wholly inside the capsule, which the character keeps out of the world, so the ray
+		// never starts in a wall. A view line through the capsule close to its side took Safe as that point itself: with
+		// the character against a wall the sphere began inside it and the camera collapsed onto the character
+		// (a character hugging cover, 2026-12-05). Outside the capsule the push-in above already gives this.
+		if (const UCapsuleComponent* Capsule = Cast<UCapsuleComponent>(Root); Capsule && Capsule->GetComponentScale().AllComponentsEqual())
+		{
+			const FVector Up = Capsule->GetUpVector();
+			const FVector Center2 = Capsule->GetComponentLocation();
+			const double Half = Capsule->GetScaledCapsuleHalfHeight_WithoutHemisphere();
+			const double Inner = FMath::Max(Capsule->GetScaledCapsuleRadius() - PushIn, 0.0);
+			const FVector OnAxis = FMath::ClosestPointOnSegment(OutSafe, Center2 - Up * Half, Center2 + Up * Half);
+			const FVector Off = OutSafe - OnAxis;
+			if (Off.SizeSquared() > Inner * Inner) OutSafe = OnAxis + Off.GetSafeNormal() * Inner;
+		}
 		OutRay = Pose.Location - OutSafe;
 		if (!OutRay.IsNearlyZero() && !OutRay.ContainsNaN()) return true;
 		WarnBadInput(State);
 		return false;
 	}
-
-	struct FProbeResult
-	{
-		float Hard = 1.0f;
-		float Soft = 1.0f;
-		float ThisFrame = 1.0f;
-	};
 
 	/** Free share of one sweep along Ray from Safe: 1 when nothing blocks it. HitName, when given, names what it hit. */
 	float SweepFree(const FLightCamsSolver_Collision& Solver, const FLightCamsContext& Context, AActor& Target,
@@ -199,7 +195,15 @@ namespace LightCamsCollisionPrivate
 	{
 		LightCamsDiagnostics::AddProbe();
 		FLightCamsSweepHit Hit;
-		if (!Context.Sweeper->Sweep({ Safe, Safe + Ray, Radius, &Target, Solver.bPawnsBlock }, Hit) || IsFrontSideVolume(Target, Hit)) return 1.0f;
+		FLightCamsSweepRequest Request{ Safe, Safe + Ray, Radius, &Target, Solver.bPawnsBlock };
+		if (!Context.Sweeper->Sweep(Request, Hit)) return 1.0f;
+		if (IsFrontSideVolume(Target, Hit))
+		{
+			// The volume does not count on this side, but the sweep stopped there: a wall behind it was never tested and
+			// the ray came back free. Sweep again through it.
+			Request.AlsoIgnored = Hit.Actor;
+			if (!Context.Sweeper->Sweep(Request, Hit) || IsFrontSideVolume(Target, Hit)) return 1.0f;
+		}
 		if (HitName) *HitName = GetNameSafe(Hit.Actor.Get());
 		const float Length = Ray.Size();
 		return Length > UE_SMALL_NUMBER
@@ -238,23 +242,6 @@ namespace LightCamsCollisionPrivate
 
 	// The solver in three blocks, each with its own part of the state: Probes (the rays of this frame), Distance (how
 	// far along the ray the camera sits) and Steer (the turn toward free space for the next frame).
-
-	/** What the probes of one frame found, for the distance and the steering. */
-	struct FProbePass
-	{
-		AActor* Target = nullptr;
-		FVector Safe = FVector::ZeroVector;
-		FVector BaseRay = FVector::ZeroVector;
-		FProbeResult Result;
-		/** Free share of the extra main ray along the unsteered pose, while steered; else the shown main ray's. */
-		float UnsteeredHard = 1.0f;
-		bool bSteered = false;
-		/** The stages' rotation, before steering turned it. */
-		FRotator ViewRotation = FRotator::ZeroRotator;
-		/** What the extra ray hit, named only while lightcams.LogCollision is on: an empty string never allocates. */
-		FString UnsteeredHit;
-		TArray<FString> HitNames;
-	};
 
 	/**
 	 * Probes: the previous frame's steering turns the arm before this frame's rays, so they test the pose that is shown.
@@ -306,7 +293,7 @@ namespace LightCamsCollisionPrivate
 		else if (Omega > 0.0)
 		{
 			const float Goal = Blocked < Result.ThisFrame ? Result.ThisFrame : FMath::Min(Blocked, Result.Soft);
-			SpringTo(Blocked, State.BlockedVelocity, Goal, Omega, Context.DeltaTime);
+			LightCamsSpring::Step(Blocked, State.BlockedVelocity, Goal, Omega, Context.DeltaTime);
 			Blocked = FMath::Min(Blocked, Result.Hard);
 		}
 		else if (Blocked < Result.ThisFrame) Blocked = InterpTo(Blocked, Result.ThisFrame, Solver.BlendOutTime, Context.DeltaTime);
@@ -364,7 +351,8 @@ namespace LightCamsCollisionPrivate
 		// tried again until the player turns the view or the unsteered ray clears: retrying alone would pump.
 		if (bLooking || UnsteeredHard >= 0.99f) State.bSteerGaveUp = false;
 		if (Pass.bSteered && Pass.Result.Hard < UnsteeredHard - 0.02f) State.bSteerGaveUp = true;
-		const bool bFreeLongEnough = State.bSteerGaveUp || State.UnsteeredFreeTime >= Solver.SteerReturnDelay;
+		// The unsteered ray must be free now; a zero delay alone would return while it is blocked.
+		const bool bFreeLongEnough = State.bSteerGaveUp || (UnsteeredHard >= 0.99f && State.UnsteeredFreeTime >= Solver.SteerReturnDelay);
 		// Shortly after the player turned the view, a return may only add to that turn (a yaw return turns the view by
 		// -SteerYaw): never back to where the player came from.
 		const bool bReturnYaw = bSteerBlocked || (bFreeLongEnough
@@ -414,6 +402,7 @@ FLightCamsValidationResult FLightCamsSolver_Collision::Validate() const
 	{
 		return FLightCamsValidationResult::Invalid(TEXT("Collision spring or steering is invalid"));
 	}
+	if (Model == ELightCamsCollisionModel::Arm) return LightCamsArm::Validate(*this);
 	if (Probes.IsEmpty())
 	{
 		return FLightCamsValidationResult::Invalid(TEXT("Collision has no main ray"));
@@ -468,20 +457,55 @@ void FLightCamsSolver_Collision::Reset(void* State) const
 	Collision->LastLookYawSign = 0;
 	Collision->bWarnedBadInput = false;
 	Collision->bWarnedMissingCollision = false;
+	Collision->ArmPull = 0.0f;
+	Collision->ArmPullSpeed = 0.0f;
+	Collision->ArmHold = 0.0f;
+	Collision->NextFeeler = 0;
+	Collision->LastArmStart = FVector::ZeroVector;
+	Collision->LastArmDirection = FVector::ZeroVector;
+	if (Model == ELightCamsCollisionModel::Arm)
+	{
+		// Index 0 stands for the hard cast, 1..FanCount for the feelers: the steering reads them like probe rows.
+		Collision->FramesUntilTrace.Reset();
+		Collision->ProbeFree.Init(1.0f, FanCount + 1);
+		Collision->ProbeYawSide.Init(0, FanCount + 1);
+		Collision->ProbePitchSide.Init(0, FanCount + 1);
+	}
 }
 
 void FLightCamsSolver_Collision::Solve(const FLightCamsContext& Context, void* State, FLightCamsPose& InOutPose) const
 {
 	FLightCamsCollisionState* Collision = GetState<FLightCamsCollisionState>(State);
-	// The runtime runs a solver only while its rig validates, so a cheap guard on the main ray is all that is left here.
-	if (!Collision || !Context.Sweeper || Probes.IsEmpty()) return;
-	if (Context.DeltaTime <= 0.0f) return;
+	if (!Collision || !Context.Sweeper) return;
 	if (!FMath::IsFinite(Context.DeltaTime) || !InOutPose.IsFinite())
 	{
 		LightCamsCollisionPrivate::WarnBadInput(*Collision);
 		return;
 	}
+	if (Model == ELightCamsCollisionModel::Arm)
+	{
+		LightCamsArm::Solve(*this, Context, *Collision, InOutPose);
+		return;
+	}
+	// The runtime runs a solver only while its rig validates, so a cheap guard on the main ray is all that is left here.
+	if (Probes.IsEmpty()) return;
 	using namespace LightCamsCollisionPrivate;
+	if (Context.DeltaTime <= 0.0f)
+	{
+		// A zero-time read (paused, or a host asking for the view twice) advances nothing and queries nothing, but it
+		// still shows the solved arm: the distance the state holds. The unsolved pose put the camera in the wall and
+		// became the frame's cached view. The steering of the last frame is kept too, as a real frame would show it.
+		const FLightCamsPose Unsteered = InOutPose;
+		ApplySteer(*Collision, InOutPose);
+		InOutPose = FLightCamsPose::Blend(Unsteered, InOutPose, FMath::Clamp(Context.SolverWeight, 0.0f, 1.0f));
+		AActor* Target = nullptr;
+		FVector Safe, Ray;
+		if (BuildRay(*this, Context, *Collision, InOutPose, Target, Safe, Ray))
+		{
+			InOutPose.Location = Safe + Ray * Collision->BlockedPct;
+		}
+		return;
+	}
 	const bool bLog = LightCamsDiagnostics::IsCollisionLogEnabled();
 	const FLightCamsPose Unsolved = InOutPose;
 	FProbePass Pass;
