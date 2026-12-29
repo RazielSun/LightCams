@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.7.1 — 2026-12-29
+
+Fixes; no API removed. Unreal Engine 5.8 and 5.9.
+
+- Under `ALightCamsPlayerCameraManager` view kicks and trauma shakes now reach the rendered picture. The engine renders
+  the location and rotation of `GetPlayerViewPoint`, which is the manager's `GetCameraViewPoint`, and that leaves the
+  additives out for aim: the picture had lost them. A scene view extension the plugin registers puts the manager's new
+  virtual `GetPresentationOffset` back in `SetupViewPoint`; aim (`GetPlayerViewPoint`, `GetAimViewPoint`) still leaves
+  it out. A subclass adds its own picture-only offsets there instead of a view extension of its own. FOV punches
+  always showed. Spec `LightCams.Robustness...ThePictureUnderTheManagerCarriesTheKicksItsAimLeavesOut`.
+- Collision runs when the target's root has its collision off (a dead or ragdolled character): the root still places
+  the safe point (by its bounds when it has no shape to query) and the world is swept with the target ignored; the
+  camera no longer goes through walls. Both models. Only a target without a root primitive skips the solve. Specs
+  `LightCams.Collision...ARootWithItsCollisionOffStillStopsTheCamera`, `...TheArmModelAlsoCastsPastARootWithItsCollisionOff`.
+- A frame that cannot solve (no root, a degenerate ray) returns the pose it was given, not that pose turned by the held
+  steering; both models, zero-time reads too. Spec `LightCams.Collision...AFrameThatCannotSolveReturnsThePoseUnsteered`.
+- A hint that applies while the camera's rig has no mode of its tag (a pawn spawned inside it, a rig still loading)
+  asks again every frame while the target is inside, instead of never. Spec
+  `LightCams.Hint...AHintAppliedBeforeTheRigHasItsModeRequestsItOnceTheRigDoes`.
+- A warmed rig naming more than 16 modes no longer allocates every frame: the rig's validity key and `FindMode` read its
+  arrays instead of a copy. Spec `LightCams.Perf.WarmAllocationsWithManyModes`.
+- The descriptor no longer enables the engine plugin `CQTest` (it holds only Epic's own CQTest specs, which it loaded
+  into every editor); the specs use the engine's `CQTest` module, which needs no plugin.
+- The package carries `CONTRIBUTING.md` (the README links it).
+- The collision solver's two warnings read "LightCams collision not solved: ..." (was "skipped"; the rest of the text is
+  unchanged), so `check_plugin.py` no longer counts the specs that log them as having skipped themselves.
+- Contract text matched to the code: the fallback's pivot and orbit, asset edits move revisions (not the generation),
+  mode tags are unique across all of a rig's modes in authoring validation only, the collision blend times are rates.
+  README: Limitations name world Z and unscaled heights (custom gravity, scaled characters).
+- Provenance: Lyra's camera is credited as an inspiration for three concepts (the `IgnoreCameraCollision` tag, the
+  front-side `CameraBlockingVolume` rule, a mode stack blending by weight); no code from it is in LightCams. The
+  rows of `LightCamsRuntime.cpp`, `LightCamsWorldSweeper.cpp` and `LightCamsSolverCollision.cpp` are `idea credited`.
+
 ## 0.7.0 — 2026-12-28
 
 Unreal Engine 5.8 and 5.9 (earlier versions are no longer checked). The first release in its public repository with

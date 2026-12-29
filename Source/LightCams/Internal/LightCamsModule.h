@@ -4,6 +4,9 @@
 
 #include "CoreMinimal.h"
 #include "Modules/ModuleInterface.h"
+#include "Templates/SharedPointer.h"
+
+class FLightCamsViewExtension;
 
 class FLightCamsModule : public IModuleInterface
 {
@@ -15,6 +18,14 @@ public:
 	virtual void StartupModule() override;
 	virtual void ShutdownModule() override;
 
+	/**
+	 * Registers, once per process, the scene view extension that puts an ALightCamsPlayerCameraManager's presentation
+	 * offset (kicks, shakes) back into the rendered picture; that manager's GetCameraViewPoint takes it out for aim.
+	 * Needs GEngine; the manager calls it as it starts.
+	 */
+	static void EnsureViewExtension();
+
 private:
 	FDelegateHandle ShowDebugHandle;
+	TSharedPtr<FLightCamsViewExtension, ESPMode::ThreadSafe> ViewExtension;
 };

@@ -161,9 +161,17 @@ uint64 ULightCamsRigAsset::GetDependencyKey() const
 		LightCamsValidationCache::Mix(Key, static_cast<uint64>(reinterpret_cast<UPTRINT>(Mode)));
 		LightCamsValidationCache::Mix(Key, Mode ? Mode->GetRevision() : 0u);
 	};
-	for (const ULightCamsModeAsset* Mode : GetAllModes())
+	// Every frame's validity check reads this: the rig's own arrays, never a copy (a rig of more modes than
+	// GetAllModes keeps inline allocated on every frame). A mode named twice mixes twice, which keeps the key stable.
+	Add(DefaultMode);
+	for (const TObjectPtr<ULightCamsModeAsset>& Mode : Modes)
 	{
 		Add(Mode);
+	}
+	for (const FLightCamsTransition& Transition : Transitions)
+	{
+		Add(Transition.From);
+		Add(Transition.To);
 	}
 	return Key;
 }
@@ -196,11 +204,28 @@ ULightCamsModeAsset* ULightCamsRigAsset::FindMode(FGameplayTag ModeTag) const
 	{
 		return nullptr;
 	}
-	for (ULightCamsModeAsset* Mode : GetAllModes())
+	// GetAllModes' order without its copy: a hint retries this every frame.
+	auto Matches = [ModeTag](const ULightCamsModeAsset* Mode) { return Mode && Mode->ModeTag == ModeTag; };
+	if (Matches(DefaultMode))
 	{
-		if (Mode && Mode->ModeTag == ModeTag)
+		return DefaultMode;
+	}
+	for (const TObjectPtr<ULightCamsModeAsset>& Mode : Modes)
+	{
+		if (Matches(Mode))
 		{
 			return Mode;
+		}
+	}
+	for (const FLightCamsTransition& Transition : Transitions)
+	{
+		if (Matches(Transition.From))
+		{
+			return Transition.From;
+		}
+		if (Matches(Transition.To))
+		{
+			return Transition.To;
 		}
 	}
 	return nullptr;

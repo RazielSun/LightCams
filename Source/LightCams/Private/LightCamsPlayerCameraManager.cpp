@@ -4,6 +4,7 @@
 
 #include "GameFramework/Actor.h"
 #include "LightCamsComponent.h"
+#include "LightCamsModule.h"
 
 ALightCamsPlayerCameraManager::ALightCamsPlayerCameraManager(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -17,6 +18,13 @@ ULightCamsComponent* ALightCamsPlayerCameraManager::FindActiveLightCams() const
 {
 	// GetViewTarget verifies the target against the owning controller, which a detached manager does not have.
 	return ULightCamsComponent::FindActive(PCOwner ? GetViewTarget() : ViewTarget.Target.Get());
+}
+
+void ALightCamsPlayerCameraManager::PostInitializeComponents()
+{
+	Super::PostInitializeComponents();
+	// GetCameraViewPoint keeps the additives out of aim; the extension puts them back into the picture.
+	FLightCamsModule::EnsureViewExtension();
 }
 
 void ALightCamsPlayerCameraManager::ProcessViewRotation(float DeltaTime, FRotator& OutViewRotation, FRotator& OutDeltaRot)
@@ -39,13 +47,37 @@ void ALightCamsPlayerCameraManager::ProcessViewRotation(float DeltaTime, FRotato
 void ALightCamsPlayerCameraManager::GetCameraViewPoint(FVector& OutCamLoc, FRotator& OutCamRot) const
 {
 	Super::GetCameraViewPoint(OutCamLoc, OutCamRot);
-	const ULightCamsComponent* LightCams = FindActiveLightCams();
 	FVector Offset;
 	FRotator Turn;
-	// Only a view made this frame or the last: an older offset belongs to a picture no longer on screen.
-	if (LightCams && LightCams->GetLastEvaluationFrame() + 1 >= GFrameCounter && LightCams->GetPresentationOffset(Offset, Turn))
+	if (GetPresentationOffset(Offset, Turn))
 	{
 		OutCamLoc -= Offset;
 		OutCamRot = (OutCamRot - Turn).GetNormalized();
+	}
+}
+
+bool ALightCamsPlayerCameraManager::GetPresentationOffset(FVector& OutLocation, FRotator& OutRotation) const
+{
+	OutLocation = FVector::ZeroVector;
+	OutRotation = FRotator::ZeroRotator;
+	const ULightCamsComponent* LightCams = FindActiveLightCams();
+	// Only a view made this frame or the last: an older offset belongs to a picture no longer on screen.
+	if (!LightCams || LightCams->GetLastEvaluationFrame() + 1 < GFrameCounter || !LightCams->GetPresentationOffset(OutLocation, OutRotation))
+	{
+		OutLocation = FVector::ZeroVector;
+		OutRotation = FRotator::ZeroRotator;
+		return false;
+	}
+	return true;
+}
+
+void ALightCamsPlayerCameraManager::ApplyPresentation(FMinimalViewInfo& InOutView) const
+{
+	FVector Offset;
+	FRotator Turn;
+	if (GetPresentationOffset(Offset, Turn))
+	{
+		InOutView.Location += Offset;
+		InOutView.Rotation = (InOutView.Rotation + Turn).GetNormalized();
 	}
 }

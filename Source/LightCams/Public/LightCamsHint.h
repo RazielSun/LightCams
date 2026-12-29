@@ -121,6 +121,8 @@ private:
 		float Inside = 0.0f;
 		float Outside = 0.0f;
 		bool bApplied = false;
+		/** Applied, but the camera's rig had no mode of the hint's tag yet (a rig still loading): asked again while inside. */
+		bool bModePending = false;
 	};
 
 	TArray<TWeakObjectPtr<ALightCamsHint>> Hints;

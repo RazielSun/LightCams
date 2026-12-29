@@ -103,6 +103,7 @@ void ULightCamsHintSubsystem::LetGo(FState& State)
 		Component->ClearParamOverrides(Hint);
 	}
 	State.bApplied = false;
+	State.bModePending = false;
 	State.Inside = 0.0f;
 }
 
@@ -159,7 +160,7 @@ void ULightCamsHintSubsystem::UpdateCamera(ULightCamsComponent& Component, float
 			if (Hint->ModeTag.IsValid())
 			{
 				// The camera point goes with the request: overlapping hints each keep their own.
-				Component.RequestModeByTag(Hint, Hint->ModeTag, Hint->Priority, Point);
+				State->bModePending = !Component.RequestModeByTag(Hint, Hint->ModeTag, Hint->Priority, Point);
 			}
 			else if (Point)
 			{
@@ -173,6 +174,11 @@ void ULightCamsHintSubsystem::UpdateCamera(ULightCamsComponent& Component, float
 		else if (State->bApplied && Depth < 0.0f && State->Outside >= Hint->ExitDelay)
 		{
 			LetGo(*State);
+		}
+		else if (State->bApplied && State->bModePending && Depth >= 0.0f)
+		{
+			// A pawn spawned inside the hint, or a rig that arrived later: the mode is asked for until the rig has it.
+			State->bModePending = !Component.RequestModeByTag(Hint, Hint->ModeTag, Hint->Priority, Hint->bAnchorCamera ? Hint->GetCameraPoint() : nullptr);
 		}
 		if (State->bApplied)
 		{

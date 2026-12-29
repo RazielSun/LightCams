@@ -1,7 +1,7 @@
 {
 	"FileVersion": 3,
-	"Version": 7,
-	"VersionName": "0.7.0",
+	"Version": 8,
+	"VersionName": "0.7.1",
 	"FriendlyName": "LightCams",
 	"Description": "Light data-driven camera: Data Asset modes made of C++ stages, a plain-C++ runtime and one post-blend collision solve.",
 	"Category": "Camera",
@@ -21,13 +21,6 @@
 			"Name": "LightCamsTests",
 			"Type": "Editor",
 			"LoadingPhase": "Default"
-		}
-	],
-	"Plugins": [
-		{
-			"Name": "CQTest",
-			"Enabled": true,
-			"TargetAllowList": [ "Editor" ]
 		}
 	]
 }

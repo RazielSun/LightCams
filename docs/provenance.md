@@ -5,10 +5,15 @@ Every plugin source file has one row. Classes:
 - `new` — written from the LightCams specification.
 - `clean reimplementation` — rewritten from the documented behavior of the camera LightCams replaced, using [contract.md](contract.md) and tests only.
 - `MIT-derived` — derived from an MIT source with its notice retained.
-- `idea credited` — an idea credited without code use.
+- `idea credited` — an idea credited without code use; the row names the idea and where it comes from.
 
-No file is copied from Lyra, Gameplay Cameras, ModularCameraSystem or GPL ComposableCameraSystem.
-Reviewed and approved by the author for the public release (2026-12-28).
+No file is copied from Lyra, Gameplay Cameras, ModularCameraSystem or GPL ComposableCameraSystem, and no code from
+them is transcribed. Lyra's camera (Epic's Lyra Starter Game) was an inspiration for concepts, not code: an actor tag
+the camera's collision ignores (`IgnoreCameraCollision`), the front-side `CameraBlockingVolume` rule, and a stack of
+camera modes that blend by weight with the modes beneath a full-weight one dropped. LightCams reimplements them from
+[contract.md](contract.md) and its tests; the rows below that carry them are `idea credited`.
+Reviewed and approved by the author for the public release (2026-12-28); the Lyra credit added for 0.7.1 at the
+author's decision (2026-12-29).
 
 | File | Class | Notes |
 |---|---|---|
@@ -21,7 +26,7 @@ Reviewed and approved by the author for the public release (2026-12-28).
 | Source/LightCamsTests/Private/LightCamsTestsModule.cpp | new | Test module entry point. |
 | Source/LightCamsTests/Specs/Module/ModuleSmokeSpec.cpp | new | Module loaded and log category smoke test. |
 | Source/LightCams/Internal/LightCamsRuntime.h | new | Runtime value types, reflected configs, raw state ownership and resolver API. |
-| Source/LightCams/Private/LightCamsRuntime.cpp | new | Runtime implementation written from contract and tests. |
+| Source/LightCams/Private/LightCamsRuntime.cpp | idea credited | Runtime implementation written from contract and tests; idea: a stack of camera modes blending by weight, the modes under a full-weight one dropped (Lyra's camera mode stack, concept only, no code). |
 | Source/LightCams/Public/LightCamsComponent.h | new | Camera component and diagnostics snapshot API. |
 | Source/LightCams/Private/LightCamsComponent.cpp | new | Component lifecycle and camera-view bridge. |
 | Source/LightCamsTests/Specs/Core/CoreSpec.cpp | new | Core pose, blend and bounded-parameter tests. |
@@ -39,8 +44,8 @@ Reviewed and approved by the author for the public release (2026-12-28).
 | Source/LightCams/Private/Stages/LightCamsStageOrbit.cpp | new | Pitch-curve arm, endpoint-only capsule compensation and shoulder offset. |
 | Source/LightCams/Private/Stages/LightCamsStagePivotDamping.cpp | clean reimplementation | Motion-integrated pivot lag derived from the replaced camera's documented behavior and the contract, not copied source. |
 | Source/LightCams/Internal/LightCamsWorldSweeper.h | new | Reusable one-query world sweeper contract. |
-| Source/LightCams/Private/LightCamsWorldSweeper.cpp | clean reimplementation | Multi-hit filtering behavior from the replaced camera's documented behavior, not copied source. |
-| Source/LightCams/Private/Stages/LightCamsSolverCollision.cpp | clean reimplementation | Safe-point, hard push-in and smoothing behavior from the replaced camera's documented behavior, not copied source. |
+| Source/LightCams/Private/LightCamsWorldSweeper.cpp | idea credited | Multi-hit filtering, a clean reimplementation from the replaced camera's documented behavior, not copied source; idea: the `IgnoreCameraCollision` actor tag (Lyra's camera, concept only, no code). |
+| Source/LightCams/Private/Stages/LightCamsSolverCollision.cpp | idea credited | Safe-point, hard push-in and smoothing behavior, a clean reimplementation from the replaced camera's documented behavior, not copied source; idea: front-side `CameraBlockingVolume` handling (Lyra's camera, concept only, no code). |
 | Source/LightCamsTests/Specs/Collision/CollisionSpec.cpp | new | Scripted-sweeper collision state and scheduling proof. |
 | Source/LightCamsTests/Specs/World/SweeperSpec.cpp | new | Real transient-world filtering and one-query counter proof. |
 | Source/LightCamsTests/Specs/Support/LightCamsStageFixture.h | new | Transient-world character and context for stage specs. |

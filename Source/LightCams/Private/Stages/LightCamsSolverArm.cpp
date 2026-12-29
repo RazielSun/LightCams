@@ -85,8 +85,9 @@ namespace LightCamsArmPrivate
 		Out.Target = Context.Target.Get();
 		FLightCamsTargetInfo Scratch;
 		const FLightCamsTargetInfo& Info = LightCamsTarget::Get(Context, Scratch);
+		// The root only places the arm's start; with its collision off (a ragdoll, a dead character) the world is still cast.
 		const UPrimitiveComponent* Root = Out.Target ? Info.Collision.Get() : nullptr;
-		if (!Root || !Root->IsCollisionEnabled())
+		if (!Root)
 		{
 			WarnMissingCollision(State);
 			return false;
@@ -260,11 +261,16 @@ namespace LightCamsArmPrivate
 	void ShowHeld(const FLightCamsSolver_Collision& Solver, const FLightCamsContext& Context, FLightCamsCollisionState& State,
 		FLightCamsPose& InOutPose)
 	{
+		const FLightCamsPose Unsolved = InOutPose;
 		ApplySteer(State, InOutPose);
 		FArm Arm;
 		if (BuildArm(Solver, Context, State, InOutPose, false, Arm))
 		{
 			InOutPose.Location = Arm.Start + Arm.Direction * FMath::Max(Arm.Length - State.ArmPull, 0.0f);
+		}
+		else
+		{
+			InOutPose = Unsolved;
 		}
 	}
 }
@@ -303,7 +309,12 @@ void LightCamsArm::Solve(const FLightCamsSolver_Collision& Solver, const FLightC
 	Pass.bSteered = State.SteerYaw != 0.0f || State.SteerPitch != 0.0f;
 	ApplySteer(State, InOutPose);
 	FArm Arm;
-	if (!BuildArm(Solver, Context, State, InOutPose, true, Arm)) return;
+	if (!BuildArm(Solver, Context, State, InOutPose, true, Arm))
+	{
+		// Nothing to cast from: the unsolved pose, without the steering a solve would have tested.
+		InOutPose = Unsolved;
+		return;
+	}
 	const float Hard = Arm.Length * Free(Solver, Context, Arm.Target, Arm.Start, Arm.Direction * Arm.Length, Arm.Radius);
 	TraceFeeler(Solver, Context, State, Arm);
 	const float Soft = FeelerLimit(Solver, State, Arm, Context.DeltaTime);

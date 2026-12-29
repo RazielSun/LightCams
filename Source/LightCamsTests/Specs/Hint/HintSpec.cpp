@@ -256,6 +256,23 @@ TEST_CLASS_WITH_FLAGS(FLightCamsHintSpec, "LightCams.Hint",
 		ASSERT_THAT(IsTrue(Fixture.Component.GetTopMode() == Fixture.Default));
 	}
 
+	/** A pawn spawned inside a hint before its rig has the hint's mode (a rig still loading) gets the mode once it does. */
+	TEST_METHOD(AHintAppliedBeforeTheRigHasItsModeRequestsItOnceTheRigDoes)
+	{
+		FFixture Fixture;
+		ULightCamsRigAsset* Full = LightCamsTest::MakeRig(Fixture.Default, { Fixture.Hinted });
+		Fixture.Component.SetRig(LightCamsTest::MakeRig(Fixture.Default));
+		Fixture.MoveTo(FVector::ZeroVector);
+		Fixture.Update();
+		ASSERT_THAT(IsTrue(Fixture.Hints.IsApplied(&Fixture.Hint, &Fixture.Component)));
+		ASSERT_THAT(IsTrue(Fixture.Requested() == nullptr));
+		Fixture.Component.SetRig(Full);
+		Fixture.Update();
+		ASSERT_THAT(IsTrue(Fixture.Requested() == Fixture.Hinted, TEXT("the hint never asked again")));
+		Fixture.View();
+		ASSERT_THAT(IsTrue(Fixture.Component.GetTopMode() == Fixture.Hinted));
+	}
+
 	TEST_METHOD(AHintWithoutAModeLendsItsPointToTheComponent)
 	{
 		FFixture Fixture;

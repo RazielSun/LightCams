@@ -8,6 +8,9 @@
 #include "Camera/PlayerCameraManager.h"
 #include "CQTest.h"
 #include "Components/ActorTestSpawner.h"
+#include "Engine/Engine.h"
+#include "GameFramework/PlayerController.h"
+#include "SceneViewExtension.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "LightCamsStages.h"
@@ -298,6 +301,47 @@ TEST_CLASS_WITH_FLAGS(FLightCamsRobustnessSpec, "LightCams.Robustness",
 		Manager.GetCameraViewPoint(Location, Rotation);
 		Component.FinishPlay();
 		ASSERT_THAT(IsTrue(AngleBetween(Rotation, Base.Rotation) < 0.01, *FString::Printf(TEXT("the aim carries the kick: %s vs %s"), *Rotation.ToString(), *Base.Rotation.ToString())));
+	}
+
+	/**
+	 * Under the manager the picture carries the kicks its aim view point leaves out. ULocalPlayer::GetViewPoint renders
+	 * the cached view with GetPlayerViewPoint's location and rotation, then lets the scene view extensions adjust them:
+	 * this runs that same sequence (5.8 and 5.9 LocalPlayer.cpp) without a viewport.
+	 */
+	TEST_METHOD(ThePictureUnderTheManagerCarriesTheKicksItsAimLeavesOut)
+	{
+		FActorTestSpawner Spawner;
+		ACharacter& Pawn = Spawner.SpawnActor<ACharacter>();
+		ALightCamsTestManager& Manager = Spawner.SpawnActor<ALightCamsTestManager>();
+		APlayerController& Controller = Spawner.SpawnActor<APlayerController>();
+		Controller.PlayerCameraManager = &Manager;
+		ULightCamsTestComponent& Component = *NewObject<ULightCamsTestComponent>(&Pawn);
+		Pawn.AddInstanceComponent(&Component);
+		Component.RegisterComponent();
+		Component.StartPlay();
+		Component.SetRig(PivotRig());
+		Manager.Active = &Component;
+		Manager.ViewTarget.Target = &Pawn;
+		FMinimalViewInfo View;
+		Component.EvaluateView(1.0f / 60.0f, View);
+		Component.AddViewKick(FRotator(5.0, 0.0, 0.0));
+		for (int32 Frame = 0; Frame < 3; ++Frame) { Component.EvaluateView(1.0f / 60.0f, View); }
+		Manager.SetCameraCachePOV(View);
+		FLightCamsPose Base;
+		ASSERT_THAT(IsTrue(Component.TryGetBasePose(Base)));
+		ASSERT_THAT(IsTrue(AngleBetween(View.Rotation, Base.Rotation) > 1.0, TEXT("the kick did not show")));
+
+		FMinimalViewInfo Picture = Manager.GetCameraCacheView();
+		Manager.GetCameraViewPoint(Picture.Location, Picture.Rotation);
+		const FRotator Aim = Picture.Rotation;
+		for (const FSceneViewExtensionRef& Extension : GEngine->ViewExtensions->GatherActiveExtensions(FSceneViewExtensionContext()))
+		{
+			Extension->SetupViewPoint(&Controller, Picture);
+		}
+		Component.FinishPlay();
+		ASSERT_THAT(IsTrue(AngleBetween(Aim, Base.Rotation) < 0.01, TEXT("the aim carries the kick")));
+		ASSERT_THAT(IsTrue(AngleBetween(Picture.Rotation, View.Rotation) < 0.01, *FString::Printf(TEXT("the picture lost the kick: %s vs %s"), *Picture.Rotation.ToString(), *View.Rotation.ToString())));
+		ASSERT_THAT(IsTrue(Picture.Location.Equals(View.Location, 0.01)));
 	}
 
 	/** A target that jumps (a teleport), or a camera that made no view for a while (a cutscene), restarts the lag. */

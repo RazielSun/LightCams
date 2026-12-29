@@ -369,6 +369,74 @@ TEST_CLASS_WITH_FLAGS(FLightCamsCollisionSpec, "LightCams.Collision",
 		ASSERT_THAT(AreEqual(0, Sweeper.Sweeps.Num()));
 	}
 
+	/** A dead or ragdolled character: its capsule's collision is off, the world still stops the camera. */
+	TEST_METHOD(ARootWithItsCollisionOffStillStopsTheCamera)
+	{
+		LightCamsTest::FStageFixture Fixture;
+		Fixture.Character.GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		FLightCamsSolver_Collision Solver = MainOnlySolver();
+		FLightCamsCollisionState State;
+		Solver.Reset(&State);
+		FScriptedSweeper Sweeper;
+		Sweeper.Hit(0.4f);
+		Fixture.Context.Sweeper = &Sweeper;
+		FLightCamsPose Pose = CameraPose(Fixture.Character);
+		Solver.Solve(Fixture.Context, &State, Pose);
+
+		ASSERT_THAT(AreEqual(1, Sweeper.Sweeps.Num()));
+		ASSERT_THAT(IsTrue(Sweeper.Sweeps[0].Request.IgnoredTarget.Get() == &Fixture.Character, TEXT("the sweep must go through the target itself")));
+		const float Expected = ExpectedHitPct(Sweeper.Sweeps[0].Request, 0.4f, Solver.PushOutDistance);
+		ASSERT_THAT(IsTrue(FMath::IsNearlyEqual(Expected, State.BlockedPct, 0.0001f)));
+	}
+
+	TEST_METHOD(TheArmModelAlsoCastsPastARootWithItsCollisionOff)
+	{
+		LightCamsTest::FStageFixture Fixture;
+		Fixture.Character.GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		FLightCamsSolver_Collision Solver = MainOnlySolver();
+		Solver.Model = ELightCamsCollisionModel::Arm;
+		FLightCamsCollisionState State;
+		Solver.Reset(&State);
+		FScriptedSweeper Sweeper;
+		Fixture.Context.Sweeper = &Sweeper;
+		FLightCamsPose Pose = CameraPose(Fixture.Character);
+		Pose.Pivot = Fixture.Character.GetPawnViewLocation();
+		Solver.Solve(Fixture.Context, &State, Pose);
+		ASSERT_THAT(IsTrue(Sweeper.Sweeps.Num() > 0, TEXT("the arm cast nothing")));
+	}
+
+	/** Steering held from earlier frames is part of a solve: a frame that cannot solve returns the pose it was given. */
+	TEST_METHOD(AFrameThatCannotSolveReturnsThePoseUnsteered)
+	{
+		TestRunner->AddExpectedMessage(TEXT("no usable root collision"), ELogVerbosity::Warning,
+			EAutomationExpectedMessageFlags::Contains, 0);
+		FActorTestSpawner Spawner;
+		AActor& Target = Spawner.SpawnActor<AActor>();
+		FScriptedSweeper Sweeper;
+		for (const ELightCamsCollisionModel Model : { ELightCamsCollisionModel::Share, ELightCamsCollisionModel::Arm })
+		{
+			for (const float DeltaTime : { 1.0f / 60.0f, 0.0f })
+			{
+				FLightCamsContext Context;
+				Context.Target = &Target;
+				Context.DeltaTime = DeltaTime;
+				Context.Sweeper = &Sweeper;
+				FLightCamsSolver_Collision Solver = MainOnlySolver();
+				Solver.Model = Model;
+				FLightCamsCollisionState State;
+				Solver.Reset(&State);
+				State.SteerYaw = 20.0f;
+				State.SteerPitch = 5.0f;
+				const FLightCamsPose Expected = CameraPose(Target);
+				FLightCamsPose Pose = Expected;
+				Solver.Solve(Context, &State, Pose);
+				ASSERT_THAT(IsTrue(Pose.Location.Equals(Expected.Location) && Pose.Rotation.Equals(Expected.Rotation),
+					*FString::Printf(TEXT("model %d, dt %.3f: %s %s"), static_cast<int32>(Model), DeltaTime, *Pose.Location.ToString(), *Pose.Rotation.ToString())));
+			}
+		}
+		ASSERT_THAT(AreEqual(0, Sweeper.Sweeps.Num()));
+	}
+
 	TEST_METHOD(MissingRootCollisionWarnsOnceAndStaysUnchanged)
 	{
 		TestRunner->AddExpectedMessage(TEXT("no usable root collision"), ELogVerbosity::Warning,

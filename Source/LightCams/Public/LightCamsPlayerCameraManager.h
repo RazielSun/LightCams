@@ -54,12 +54,24 @@ public:
 
 	ALightCamsPlayerCameraManager(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
 
+	virtual void PostInitializeComponents() override;
 	virtual void ProcessViewRotation(float DeltaTime, FRotator& OutViewRotation, FRotator& OutDeltaRot) override;
 	/**
 	 * The view point gameplay aims from (APlayerController::GetPlayerViewPoint, AI sight of a player pawn): the cached
-	 * view without what the active LightCams component's additives added (kicks, shakes), which are presentation only.
+	 * view without its presentation offset (GetPresentationOffset: kicks, shakes), which is picture only.
 	 */
 	virtual void GetCameraViewPoint(FVector& OutCamLoc, FRotator& OutCamRot) const override;
+
+	/**
+	 * What the rendered picture has on top of the view point gameplay aims from, this frame: by default what the active
+	 * LightCams component's additives added (kicks, shakes), when it made a view this frame or the last. GetCameraViewPoint
+	 * takes it out; the plugin's scene view extension puts it back into the picture (ULocalPlayer::GetViewPoint reads the
+	 * location and rotation from GetPlayerViewPoint, then lets extensions adjust them). A subclass whose own picture-only
+	 * offset must stay out of aim adds it here. False, with both outputs zero, when there is none.
+	 */
+	virtual bool GetPresentationOffset(FVector& OutLocation, FRotator& OutRotation) const;
+	/** Puts GetPresentationOffset back into a view that GetCameraViewPoint made: the picture the player sees. */
+	void ApplyPresentation(FMinimalViewInfo& InOutView) const;
 
 	/**
 	 * The component that drives the view target's camera. Among several on the view target it prefers

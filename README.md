@@ -4,13 +4,13 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Unreal_Engine-5.8_%7C_5.9-313131.svg" alt="Unreal Engine 5.8 and 5.9">
   <img src="https://img.shields.io/badge/tested_on-Linux-lightgrey.svg" alt="Tested on Linux">
-  <img src="https://img.shields.io/badge/version-0.7.0_beta-orange.svg" alt="Version 0.7.0 beta">
+  <img src="https://img.shields.io/badge/version-0.7.1_beta-orange.svg" alt="Version 0.7.1 beta">
 </p>
 
 A light, data-driven camera plugin for Unreal Engine: Data Asset modes made of C++ stages, a plain-C++ runtime
 that needs no world to test, and one collision solve after the blend.
 
-**Status:** beta, version 0.7.0, for Unreal Engine 5.8 and 5.9 (built and tested on Linux for this release; Win64 was
+**Status:** beta, version 0.7.1, for Unreal Engine 5.8 and 5.9 (built and tested on Linux for this release; Win64 was
 last recorded as built for 0.2.0; Mac is not built; see [What was run](#what-was-run)). The C++ API may still change between
 minor versions; breaking changes are marked in [CHANGELOG.md](CHANGELOG.md). License: [MIT](LICENSE).
 
@@ -95,7 +95,10 @@ Where the others are better: the spring arm is the simplest thing that works and
 manager of your own is the most direct place for a one-off camera. Gameplay Cameras comes with the engine, has a
 visual editor and debugger, and lets designers build cameras without C++. LightCams has neither an editor nor a node
 graph, its stage set is smaller, and one person maintains it. The Gameplay Cameras column is from Epic's public
-documentation; LightCams shares no code with it or any other camera system ([provenance](docs/provenance.md)).
+documentation. LightCams copies no code from it or from any other camera system: it is written from its own
+[contract](docs/contract.md) and tests. Some of its ideas come from elsewhere and are credited: Lyra's camera (Epic's Lyra
+Starter Game) inspired the `IgnoreCameraCollision` actor tag, the front-side `CameraBlockingVolume` rule and the
+stack of modes blending by weight, reimplemented without its code ([provenance](docs/provenance.md)).
 
 ## Documentation
 
@@ -134,8 +137,11 @@ The code is platform-neutral (engine modules only, no platform-specific code); t
 - No node graph or camera editor; modes are edited as Data Assets in the Details panel, or made from JSON or C++.
 - VR: not supported; head tracking is lost ([integration.md](docs/integration.md#vr)).
 - Multiplayer: cameras are local to each machine; adoption is for local players only and does nothing on a dedicated server.
-- Mac is never built; Win64 was not built for 0.7.0 (see below).
+- Mac is never built; Win64 was not built for 0.7.0 or 0.7.1 (see below).
 - Sample content is a JSON spec, not assets: no demo map ships.
+- Custom gravity and scaled characters: the default `Eyes` pivot, `CrouchOffset` and the collision safe point work in
+  world Z, and a character's eye height and crouch drop are its unscaled values. The `Feet` pivot anchor follows the
+  actor's up vector and scale; a `ILightCamsTargetProvider` can describe the rest.
 
 ## What was run
 
@@ -143,14 +149,15 @@ Unreal Engine 5.8 and 5.9 only; earlier engines are no longer checked.
 
 | Engine, platform | Version, date | What ran |
 |---|---|---|
+| 5.9.0 and 5.8.4, Linux (bundled clang) | 0.7.1, 2026-12-29 | `python3 Tools/check_plugin.py --engine <root>` (on 5.9.0 also `--strict`: `BuildPlugin -StrictIncludes`): editor, Development and Shipping builds of a project holding only this plugin, and every `LightCams.` spec: 320 of 320 passed on each engine (one skips itself: no camera on the empty project's pawn). A rendered frame in a host game shows the trauma shake ([proof](docs/proofs/2026-12-29-linux-0.7.1/README.md)) |
 | 5.9.0 and 5.8.4, Linux (bundled clang) | 0.7.0, 2026-12-29 | `python3 Tools/check_plugin.py --engine <root>` from this repository: editor, Development and Shipping game builds of a project holding only this plugin, and every `LightCams.` spec: 314 of 314 passed on each engine. On 5.9.0 also the quick start in that project: `lc_make_rig.py` on the sample (4 assets), `lightcams.Adopt` with and without the sample rig in a headless game, and the getting-started C++ compiled ([proof](docs/proofs/2026-12-29-linux-check-plugin/README.md)) |
 | 5.8, Win64 (and Android) | 0.2.0 | `BuildPlugin -StrictIncludes`, as the [CHANGELOG](CHANGELOG.md) records; nothing newer is recorded for Win64 |
-| Win64 for 0.7.0, Mac | | not built |
+| Win64 for 0.7.0 and 0.7.1, Mac | | not built |
 
 ## Test
 
-Inside a project: build the editor target, then run `Plugins/LightCams/Tools/lc_test.sh` (the descriptor enables
-`CQTest` for editor targets only). On its own: `python3 Tools/check_plugin.py --engine <engine root>` builds the plugin
+Inside a project: build the editor target, then run `Plugins/LightCams/Tools/lc_test.sh` (the specs use the engine's
+`CQTest` module, editor targets only). On its own: `python3 Tools/check_plugin.py --engine <engine root>` builds the plugin
 in a throwaway project (editor, Development, Shipping) and runs every `LightCams.` spec. Commands and exit codes:
 [AGENTS.md](AGENTS.md#build-and-test).
 

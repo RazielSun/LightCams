@@ -210,6 +210,40 @@ TEST_CLASS_WITH_FLAGS(FLightCamsPerfSpec, "LightCams.Perf",
 		ASSERT_THAT(AreEqual(static_cast<int64>(0), Allocations, TEXT("a warmed evaluation allocated")));
 	}
 
+	/** The same count for a rig naming more modes than a validity check keeps inline (20 here, on top a listed one). */
+	TEST_METHOD(WarmAllocationsWithManyModes)
+	{
+		LightCamsTest::FStageFixture Fixture;
+		FFakeSweeper Sweeper;
+		FLightCamsParams Params;
+		Fixture.Context.Sweeper = &Sweeper;
+		Fixture.Context.Params = &Params;
+		TArray<ULightCamsModeAsset*> Modes;
+		for (int32 Index = 0; Index < 20; ++Index)
+		{
+			ULightCamsModeAsset* Listed = NewObject<ULightCamsModeAsset>();
+			LightCamsPresets::Orbit(*Listed, FLightCamsOrbitPreset());
+			Modes.Add(Listed);
+		}
+		ULightCamsRigAsset* Rig = LightCamsTest::MakeRig(Modes[0], Modes);
+		LightCamsPresets::Collision(*Rig, 12.0f, true);
+		LightCamsPresets::Additives(*Rig);
+		FLightCamsRuntime Runtime;
+		Runtime.SetRig(Rig);
+		UObject* Requester = NewObject<ULightCamsTestObject>();
+		Runtime.GetResolver().Request(Requester, Modes.Last(), 1);
+		FLightCamsPose Pose;
+		for (int32 Frame = 0; Frame < 10; ++Frame) { ASSERT_THAT(IsTrue(Runtime.Evaluate(Fixture.Context, nullptr, Pose))); }
+		int64 Allocations = 0;
+		{
+			FLightCamsAllocCounter Counter;
+			for (int32 Frame = 0; Frame < 200; ++Frame) { Runtime.Evaluate(Fixture.Context, nullptr, Pose); }
+			Allocations = Counter.GetCount();
+		}
+		ASSERT_THAT(IsTrue(Runtime.GetTopMode() == Modes.Last()));
+		ASSERT_THAT(AreEqual(static_cast<int64>(0), Allocations, TEXT("a warmed evaluation of a 20-mode rig allocated")));
+	}
+
 	TEST_METHOD(Churn)
 	{
 		constexpr int32 Frames = 1000;

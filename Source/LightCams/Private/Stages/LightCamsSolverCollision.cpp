@@ -110,14 +110,14 @@ namespace LightCamsCollisionPrivate
 	void WarnBadInput(FLightCamsCollisionState& State)
 	{
 		if (State.bWarnedBadInput) return;
-		UE_LOG(LogLightCams, Warning, TEXT("LightCams collision skipped: invalid or degenerate camera ray."));
+		UE_LOG(LogLightCams, Warning, TEXT("LightCams collision not solved: invalid or degenerate camera ray."));
 		State.bWarnedBadInput = true;
 	}
 
 	void WarnMissingCollision(FLightCamsCollisionState& State)
 	{
 		if (State.bWarnedMissingCollision) return;
-		UE_LOG(LogLightCams, Warning, TEXT("LightCams collision skipped: target has no usable root collision."));
+		UE_LOG(LogLightCams, Warning, TEXT("LightCams collision not solved: target has no usable root collision (no root primitive)."));
 		State.bWarnedMissingCollision = true;
 	}
 
@@ -141,7 +141,11 @@ namespace LightCamsCollisionPrivate
 			return true;
 		}
 		float DistanceSqr = 0.0f;
-		return Body.GetSquaredDistanceToCollision(Point, DistanceSqr, OutClosest);
+		if (Body.GetSquaredDistanceToCollision(Point, DistanceSqr, OutClosest)) return true;
+		// A body whose collision is off (a ragdoll's root, a dead character's) has no shape to query: its bounds stand in.
+		if (Body.IsCollisionEnabled()) return false;
+		OutClosest = Body.Bounds.GetBox().GetClosestPointTo(Point);
+		return !OutClosest.ContainsNaN();
 	}
 	bool BuildRay(const FLightCamsSolver_Collision& Solver, const FLightCamsContext& Context,
 		FLightCamsCollisionState& State, const FLightCamsPose& Pose, AActor*& OutTarget,
@@ -150,8 +154,10 @@ namespace LightCamsCollisionPrivate
 		OutTarget = Context.Target.Get();
 		FLightCamsTargetInfo Scratch;
 		const FLightCamsTargetInfo& Info = LightCamsTarget::Get(Context, Scratch);
+		// The root only places the safe point; its collision may be off (a ragdoll, a dead character): the world is still
+		// swept, the target itself ignored, so the camera never goes through walls.
 		UPrimitiveComponent* Root = OutTarget ? Info.Collision.Get() : nullptr;
-		if (!OutTarget || !Root || !Root->IsCollisionEnabled())
+		if (!OutTarget || !Root)
 		{
 			WarnMissingCollision(State);
 			return false;
@@ -255,7 +261,12 @@ namespace LightCamsCollisionPrivate
 		Out.bSteered = State.SteerYaw != 0.0f || State.SteerPitch != 0.0f;
 		const FLightCamsPose Unsteered = InOutPose;
 		ApplySteer(State, InOutPose);
-		if (!BuildRay(Solver, Context, State, InOutPose, Out.Target, Out.Safe, Out.BaseRay)) return false;
+		if (!BuildRay(Solver, Context, State, InOutPose, Out.Target, Out.Safe, Out.BaseRay))
+		{
+			// Nothing to sweep from: the unsolved pose, without the steering a solve would have tested.
+			InOutPose = Unsteered;
+			return false;
+		}
 		const int32 Num = Solver.Probes.Num();
 		if (State.FramesUntilTrace.Num() != Num) State.FramesUntilTrace.Init(0, Num);
 		if (State.ProbeFree.Num() != Num)
@@ -503,6 +514,10 @@ void FLightCamsSolver_Collision::Solve(const FLightCamsContext& Context, void* S
 		if (BuildRay(*this, Context, *Collision, InOutPose, Target, Safe, Ray))
 		{
 			InOutPose.Location = Safe + Ray * Collision->BlockedPct;
+		}
+		else
+		{
+			InOutPose = Unsteered;
 		}
 		return;
 	}

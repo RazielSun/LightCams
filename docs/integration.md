@@ -14,7 +14,7 @@ The player sees both. Gameplay must aim from the base pose only, otherwise recoi
 
 | Camera manager | `APlayerController::GetPlayerViewPoint` (AI sight, most weapon code) | What aim code does |
 |---|---|---|
-| `ALightCamsPlayerCameraManager` | the base pose: `GetCameraViewPoint` takes the additives out | nothing |
+| `ALightCamsPlayerCameraManager` | the base pose: `GetCameraViewPoint` takes the additives out; the plugin's scene view extension puts them back into the rendered picture | nothing |
 | the engine's, a template's, any other | the view **with** kicks and shakes | reads `ULightCamsComponent::GetAimViewPoint` |
 
 ```cpp
@@ -34,7 +34,11 @@ bool GetAim(const APlayerController& Controller, FVector& OutLocation, FRotator&
   camera component, as the First Person template does, is already right.
 - A game whose weapon code takes its traces from `GetPlayerViewPoint` under its own camera manager gets the kicks in
   its traces. Replace that call with the helper above, or use `ALightCamsPlayerCameraManager`.
-- Spec: `LightCams.Robustness...TheManagersAimViewPointLeavesOutKicks`.
+- A subclass of `ALightCamsPlayerCameraManager` with a picture-only offset of its own (a debug pull-back, a lean) adds it in
+  `GetPresentationOffset`: aim leaves it out and the picture shows it, with no view extension of its own. Overriding
+  `GetCameraViewPoint` to take something out of aim takes it out of the picture too, since the engine renders from it.
+- Specs: `LightCams.Robustness...TheManagersAimViewPointLeavesOutKicks`,
+  `...ThePictureUnderTheManagerCarriesTheKicksItsAimLeavesOut`.
 
 ## Cutscenes and sequences
 
